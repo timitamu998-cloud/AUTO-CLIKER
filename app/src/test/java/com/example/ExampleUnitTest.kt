@@ -145,4 +145,141 @@ class ExampleUnitTest {
         assertNotNull(ok)
         assertEquals("OK", ok?.text)
     }
+
+    @Test
+    fun findAppPickerSearchIcon_targetsToolbarAndIgnoresBannerAd() {
+        // Screen 1080x2400: green toolbar spans ~84..276px (3.5%..11.5%), ad banner spans ~280..440px (11.6%..18.3%)
+        val nodes = listOf(
+            fakeNode(text = "Clone Master", bounds = ScreenBounds(180, 140, 560, 220), clickable = false),
+            fakeNode(
+                text = "",
+                desc = "Search",
+                className = "android.widget.ImageView",
+                bounds = ScreenBounds(840, 150, 920, 230),
+                clickable = true
+            ),
+            // Banner ad CTA / icon immediately below toolbar (WELCOME BONUS / CoinDCX)
+            fakeNode(
+                text = "WELCOME BONUS",
+                bounds = ScreenBounds(40, 300, 520, 380),
+                clickable = true
+            ),
+            fakeNode(
+                text = "अभी खेलें",
+                desc = "search_ad_banner",
+                bounds = ScreenBounds(700, 300, 1020, 410),
+                clickable = true
+            )
+        )
+        val searchIcon = AccessibilityNodeHelper.findAppPickerSearchIcon(nodes, 1080, 2400)
+        assertNotNull(searchIcon)
+        assertEquals(190, searchIcon?.bounds?.centerY())
+
+        // Without explicit desc, still prefers unlabeled compact icon inside toolbar and ignores banner ad
+        val unlabeledNodes = listOf(
+            fakeNode(
+                text = "",
+                className = "android.widget.ImageView",
+                bounds = ScreenBounds(840, 150, 920, 230),
+                clickable = true
+            ),
+            fakeNode(
+                text = "",
+                className = "android.widget.ImageView",
+                bounds = ScreenBounds(840, 310, 920, 390),
+                clickable = true
+            )
+        )
+        val fallbackSearchIcon = AccessibilityNodeHelper.findAppPickerSearchIcon(unlabeledNodes, 1080, 2400)
+        assertNotNull(fallbackSearchIcon)
+        assertEquals(190, fallbackSearchIcon?.bounds?.centerY())
+    }
+
+    @Test
+    fun findTargetAppInPicker_ignoresBannerAdsAndSearchBox_selectsWin379Row() {
+        val nodes = listOf(
+            fakeNode(
+                text = "WIN379",
+                bounds = ScreenBounds(180, 140, 820, 230),
+                editable = true
+            ),
+            fakeNode(
+                text = "Lucky Spin Free ₹500 PLAY NOW WIN379",
+                bounds = ScreenBounds(60, 290, 980, 440),
+                clickable = true
+            ),
+            fakeNode(
+                text = "Olymptrade INSTALL",
+                bounds = ScreenBounds(60, 295, 980, 445),
+                clickable = true
+            ),
+            fakeNode(
+                text = "WIN379",
+                bounds = ScreenBounds(180, 560, 460, 620),
+                clickable = true
+            ),
+            fakeNode(
+                text = "com.win379.app",
+                bounds = ScreenBounds(180, 620, 540, 670),
+                clickable = true
+            )
+        )
+        val picked = AccessibilityNodeHelper.findTargetAppInPicker(
+            nodes = nodes,
+            targetAppName = "WIN379",
+            packageHint = "com.win379.app",
+            screenWidth = 1080,
+            screenHeight = 2400
+        )
+        assertNotNull(picked)
+        assertEquals("WIN379", picked?.text)
+        assertTrue((picked?.bounds?.centerY() ?: 0) >= 492)
+    }
+
+    @Test
+    fun extractHighestCloneNumber_andFindCloneCard10_ignoresPeekingTopEdge() {
+        val nodes = listOf(
+            // Peeking card edge under banner ad (< 20.5% of 2400 = 492px)
+            fakeNode(text = "WIN379", bounds = ScreenBounds(160, 410, 340, 460)),
+            // Card #8, #9, and bottom Card #10 alongside FAB
+            fakeNode(text = "8", bounds = ScreenBounds(60, 600, 120, 660)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 720, 340, 780)),
+            fakeNode(text = "9", bounds = ScreenBounds(60, 1180, 120, 1240)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 1300, 340, 1360)),
+            fakeNode(text = "10", bounds = ScreenBounds(60, 1980, 125, 2040)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 2080, 360, 2140))
+        )
+        assertEquals(10, AccessibilityNodeHelper.extractHighestCloneNumber(nodes, "WIN379", 1080, 2400))
+        val card10 = AccessibilityNodeHelper.findCloneCardByNumber(nodes, "WIN379", 10, 1080, 2400)
+        assertNotNull(card10)
+        assertEquals(2110, card10?.bounds?.centerY())
+    }
+
+    @Test
+    fun findRefreshAndQuitConfirm_matchPage11AndPage13Layouts() {
+        // Page 11 layout: wallet balance around 35.5% height (~852px on 2400)
+        val balanceNodes = listOf(
+            fakeNode(text = "₹3", bounds = ScreenBounds(280, 825, 360, 880)),
+            fakeNode(
+                text = "",
+                className = "android.widget.ImageView",
+                bounds = ScreenBounds(390, 822, 455, 885),
+                clickable = true
+            )
+        )
+        val refresh = AccessibilityNodeHelper.findRefreshButtonNearBalance(balanceNodes, 1080, 2400)
+        assertNotNull(refresh)
+        assertEquals(422, refresh?.bounds?.centerX())
+
+        // Page 13 layout: Message Confirmation / Exit APP ?
+        val quitNodes = listOf(
+            fakeNode(text = "Message Confirmation"),
+            fakeNode(text = "Exit APP ?"),
+            fakeNode(text = "Cancel", bounds = ScreenBounds(200, 1310, 440, 1410)),
+            fakeNode(text = "OK", bounds = ScreenBounds(560, 1310, 800, 1410))
+        )
+        val ok = AccessibilityNodeHelper.findQuitConfirmButton(quitNodes)
+        assertNotNull(ok)
+        assertEquals("OK", ok?.text)
+    }
 }

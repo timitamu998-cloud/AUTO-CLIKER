@@ -49,6 +49,32 @@ object AccessibilityNodeHelper {
     private val currencyRegex = Regex("""(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
     private val plainDecimalBalanceRegex = Regex("""^\d{1,6}(?:\.\d{1,2})?$""")
 
+    private const val CLONE_MASTER_BANNER_MIN_Y_RATIO = 0.105f
+    private const val CLONE_MASTER_CONTENT_TOP_RATIO = 0.205f
+    private val cloneMasterBannerAdKeywords = listOf(
+        "CoinDCX",
+        "Olymptrade",
+        "Lucky Spin",
+        "Trade Now",
+        "PLAY NOW",
+        "WELCOME BONUS",
+        "MEGA WIN",
+        "अभी खेलें",
+        "INSTALL",
+        "Instant Execution",
+        "0% Slippage"
+    )
+
+    fun isCloneMasterBannerAdNode(node: NodeSnapshot, screenHeight: Int): Boolean {
+        val cy = node.bounds.centerY().toFloat()
+        val inBannerBand = cy >= screenHeight * CLONE_MASTER_BANNER_MIN_Y_RATIO &&
+            cy < screenHeight * CLONE_MASTER_CONTENT_TOP_RATIO
+        if (inBannerBand) return true
+        val label = node.combinedLabel
+        if (label.isBlank()) return false
+        return cloneMasterBannerAdKeywords.any { label.contains(it, ignoreCase = true) }
+    }
+
     fun collectScreenNodes(service: AccessibilityService): List<NodeSnapshot> {
         val result = mutableListOf<NodeSnapshot>()
         val roots = mutableListOf<AccessibilityNodeInfo>()
@@ -234,21 +260,26 @@ object AccessibilityNodeHelper {
         screenWidth: Int,
         screenHeight: Int
     ): NodeSnapshot? {
+        val maxHeaderY = screenHeight * 0.115f
         val explicit = findBestMatchingNode(
             nodes = nodes,
             keywords = listOf("search", "action_search", "menu_search"),
             clickablePreferred = true
         )
-        if (explicit != null && explicit.bounds.centerY() < screenHeight * 0.16f && !explicit.isEditable) {
+        if (explicit != null &&
+            explicit.bounds.centerY().toFloat() in (screenHeight * 0.035f)..maxHeaderY &&
+            explicit.bounds.centerX() > screenWidth * 0.65f &&
+            !explicit.isEditable
+        ) {
             return explicit
         }
 
         return nodes.filter { node ->
             val cx = node.bounds.centerX().toFloat()
             val cy = node.bounds.centerY().toFloat()
-            val inHeader = cy in (screenHeight * 0.03f)..(screenHeight * 0.14f)
-            val inRightZone = cx in (screenWidth * 0.70f)..(screenWidth * 0.90f)
-            val compact = node.bounds.width() in 40..200 && node.bounds.height() in 40..200
+            val inHeader = cy in (screenHeight * 0.035f)..maxHeaderY
+            val inRightZone = cx in (screenWidth * 0.72f)..(screenWidth * 0.90f)
+            val compact = node.bounds.width() in 36..200 && node.bounds.height() in 36..200
             inHeader && inRightZone && compact && node.isClickable && node.isEnabled
         }.minByOrNull { it.bounds.left }
     }
@@ -262,21 +293,84 @@ object AccessibilityNodeHelper {
             it.text.startsWith("Clone M", ignoreCase = true) && it.bounds.centerY() < screenHeight * 0.15f
         }
         val hasPlusFab = findCloneMasterPlusFab(nodes, screenWidth, screenHeight) != null
-        return (hasTitle || hasPlusFab) && !isOnCloneMasterAppPicker(nodes)
+        return (hasTitle || hasPlusFab) && !isOnCloneMasterAppPicker(nodes, screenHeight)
     }
 
-    fun isOnCloneMasterAppPicker(nodes: List<NodeSnapshot>): Boolean {
+    fun isOnCloneMasterAppPicker(
+        nodes: List<NodeSnapshot>,
+        screenHeight: Int = 2400
+    ): Boolean {
         val hasPackageRows = nodes.count {
             it.text.startsWith("com.", ignoreCase = true) ||
                 it.text.startsWith("org.", ignoreCase = true)
         } >= 2
         val hasHotHeader = nodes.any { it.text.equals("HOT", ignoreCase = true) }
-        val hasSearchField = nodes.any { it.isEditable && it.bounds.centerY() < 400 }
+        val hasSearchField = nodes.any {
+            it.isEditable && it.bounds.centerY() < screenHeight * 0.16f
+        }
         return hasPackageRows || hasHotHeader || hasSearchField
     }
 
     /**
-     * Reads Clone Master's green numbered badges (1, 2, ..., 7, 8) and returns the highest visible clone number.
+     * Finds the target app row inside Clone Master's App Picker strictly below the top banner ad
+     * band (>= 20.5% of screen height) and never selects banner ad CTAs or the editable search box.
+     */
+    fun findTargetAppInPicker(
+        nodes: List<NodeSnapshot>,
+        targetAppName: String,
+        packageHint: String,
+        screenWidth: Int,
+        screenHeight: Int
+    ): NodeSnapshot? {
+        val cleanName = targetAppName.trim()
+        val cleanPkg = packageHint.trim()
+        if (cleanName.isEmpty() && cleanPkg.isEmpty()) return null
+
+        val minContentY = (screenHeight * CLONE_MASTER_CONTENT_TOP_RATIO).toInt()
+        var bestNode: NodeSnapshot? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (node in nodes) {
+            if (node.isEditable) continue
+            if (node.bounds.centerY() < minContentY) continue
+            if (isCloneMasterBannerAdNode(node, screenHeight)) continue
+
+            val label = node.combinedLabel
+            if (label.isBlank()) continue
+            if (label.contains("Clone Master", ignoreCase = true)) continue
+
+            var score = 0
+            if (cleanName.isNotEmpty()) {
+                when {
+                    label.equals(cleanName, ignoreCase = true) -> score = 120
+                    label.startsWith(cleanName, ignoreCase = true) -> score = 95
+                    label.contains(cleanName, ignoreCase = true) -> score = 75
+                }
+            }
+            if (cleanPkg.isNotEmpty()) {
+                when {
+                    label.equals(cleanPkg, ignoreCase = true) -> score = maxOf(score, 110)
+                    label.contains(cleanPkg, ignoreCase = true) -> score = maxOf(score, 85)
+                }
+            }
+
+            if (score > 0) {
+                if (node.bounds.centerX() < screenWidth * 0.78f) score += 10
+                if (node.isClickable) score += 15
+                if (node.isEnabled) score += 10
+                if (node.bounds.height() < screenHeight * 0.16f) score += 10
+                if (score > bestScore) {
+                    bestScore = score
+                    bestNode = node
+                }
+            }
+        }
+        return bestNode
+    }
+
+    /**
+     * Reads Clone Master's green numbered badges (1, 2, ..., 10) and returns the highest visible clone number.
+     * Excludes cards peeking under the top banner ad (< 20.5% Y) while keeping bottom cards like #10.
      */
     fun extractHighestCloneNumber(
         nodes: List<NodeSnapshot>,
@@ -284,25 +378,30 @@ object AccessibilityNodeHelper {
         screenWidth: Int,
         screenHeight: Int
     ): Int {
+        val minContentY = screenHeight * CLONE_MASTER_CONTENT_TOP_RATIO
+        val maxContentY = screenHeight * 0.94f
         val badgeNumbers = nodes.mapNotNull { node ->
             val t = node.text.trim()
+            val cy = node.bounds.centerY().toFloat()
             val inLeftBadgeCol = node.bounds.centerX() < screenWidth * 0.25f &&
-                node.bounds.centerY() > screenHeight * 0.22f &&
-                node.bounds.centerY() < screenHeight * 0.90f
+                cy > minContentY &&
+                cy < maxContentY
             if (inLeftBadgeCol && pureNumberRegex.matches(t)) t.toIntOrNull() else null
         }
         val maxBadge = badgeNumbers.maxOrNull() ?: 0
         val cardCount = nodes.count {
             it.combinedLabel.equals(targetAppName, ignoreCase = true) &&
                 !it.isEditable &&
-                it.bounds.centerY() > screenHeight * 0.25f &&
-                it.bounds.centerX() < screenWidth * 0.80f
+                !isCloneMasterBannerAdNode(it, screenHeight) &&
+                it.bounds.centerY() > minContentY &&
+                it.bounds.centerY() < maxContentY &&
+                it.bounds.centerX() < screenWidth * 0.75f
         }
         return maxOf(maxBadge, cardCount)
     }
 
     /**
-     * Finds the clone card matching the noted cloneNumber (e.g. #8), or falls back to the newest card.
+     * Finds the clone card matching the noted cloneNumber (e.g. #10), or falls back to the newest card.
      */
     fun findCloneCardByNumber(
         nodes: List<NodeSnapshot>,
@@ -311,17 +410,24 @@ object AccessibilityNodeHelper {
         screenWidth: Int,
         screenHeight: Int
     ): NodeSnapshot? {
+        val minContentY = screenHeight * CLONE_MASTER_CONTENT_TOP_RATIO
+        val maxContentY = screenHeight * 0.94f
+
         val badgeNode = nodes.firstOrNull { node ->
+            val cy = node.bounds.centerY().toFloat()
             node.text.trim() == cloneNumber.toString() &&
                 node.bounds.centerX() < screenWidth * 0.25f &&
-                node.bounds.centerY() > screenHeight * 0.22f
+                cy > minContentY &&
+                cy < maxContentY
         }
 
         val cloneCards = nodes.filter {
             it.combinedLabel.contains(targetAppName, ignoreCase = true) &&
                 !it.isEditable &&
-                it.bounds.centerY() > screenHeight * 0.25f &&
-                it.bounds.centerX() < screenWidth * 0.80f
+                !isCloneMasterBannerAdNode(it, screenHeight) &&
+                it.bounds.centerY() > minContentY &&
+                it.bounds.centerY() < maxContentY &&
+                it.bounds.centerX() < screenWidth * 0.75f
         }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
 
         if (badgeNode != null && cloneCards.isNotEmpty()) {
@@ -402,7 +508,7 @@ object AccessibilityNodeHelper {
     ): Boolean {
         // Never mistake Clone Master dashboard/picker or target app screens for a full-screen ad
         if (isOnCloneMasterDashboard(nodes, screenWidth, screenHeight)) return false
-        if (isOnCloneMasterAppPicker(nodes)) return false
+        if (isOnCloneMasterAppPicker(nodes, screenHeight)) return false
         if (isOnTargetAppHomeScreen(nodes)) return false
 
         val lowerPkg = activePackage.lowercase()
@@ -492,7 +598,7 @@ object AccessibilityNodeHelper {
 
         val balanceNode = nodes.firstOrNull { node ->
             val label = node.combinedLabel
-            node.bounds.centerY() < screenHeight * 0.40f &&
+            node.bounds.centerY() < screenHeight * 0.44f &&
                 (currencyRegex.containsMatchIn(label) || plainDecimalBalanceRegex.matches(label))
         } ?: return null
 
@@ -509,7 +615,17 @@ object AccessibilityNodeHelper {
     fun findQuitConfirmButton(nodes: List<NodeSnapshot>): NodeSnapshot? {
         val hasQuitPrompt = screenContainsAnyKeyword(
             nodes,
-            listOf("Quit", "Exit", "Leave", "Sure", "Close app", "exit app", "want to exit")
+            listOf(
+                "Message Confirmation",
+                "Exit APP",
+                "Quit",
+                "Exit",
+                "Leave",
+                "Sure",
+                "Close app",
+                "exit app",
+                "want to exit"
+            )
         ) != null
         if (!hasQuitPrompt) return null
 

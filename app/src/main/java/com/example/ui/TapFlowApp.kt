@@ -190,6 +190,8 @@ fun TapFlowApp(viewModel: MainViewModel) {
                             onPauseOrResume = viewModel::pauseOrResumeAutomation,
                             onStopAutomation = viewModel::stopAutomation,
                             onTestLaunchApp = viewModel::testOpenLaunchApp,
+                            onCloneCountChange = viewModel::setCloneCount,
+                            onRepeatCountChange = viewModel::setRepeatCount,
                             onClearLogs = viewModel::clearLogs,
                             onNavigateToSetup = {
                                 navController.navigate(TapFlowRoutes.SETUP) {
@@ -216,6 +218,7 @@ fun TapFlowApp(viewModel: MainViewModel) {
                             onTargetCloneAppNameChange = viewModel::updateTargetCloneAppName,
                             onSelectTargetCloneApp = viewModel::selectTargetCloneApp,
                             onCloneCountChange = viewModel::setCloneCount,
+                            onRepeatCountChange = viewModel::setRepeatCount,
                             onToggleContinuousCloneLoop = viewModel::toggleContinuousCloneLoop,
                             onToggleOneTimeCloneSetup = viewModel::toggleOneTimeCloneSetup,
                             onSetClonesAlreadyCreated = viewModel::setClonesAlreadyCreated,

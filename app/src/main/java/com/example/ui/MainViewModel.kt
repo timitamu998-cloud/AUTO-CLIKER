@@ -168,10 +168,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCloneCount(count: Int) {
-        val clamped = count.coerceIn(1, 20)
+        val clamped = count.coerceIn(1, 100)
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(cloneCount = clamped) }
             automationRepo.syncSevenDayGrid(settings.value.targetCloneAppName, clamped.coerceAtMost(5))
+        }
+    }
+
+    fun setRepeatCount(count: Int) {
+        val clamped = count.coerceIn(1, 100)
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(repeatCount = clamped) }
         }
     }
 

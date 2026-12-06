@@ -87,6 +87,8 @@ fun DashboardScreen(
     onPauseOrResume: () -> Unit,
     onStopAutomation: () -> Unit,
     onTestLaunchApp: () -> Unit,
+    onCloneCountChange: (Int) -> Unit,
+    onRepeatCountChange: (Int) -> Unit,
     onClearLogs: () -> Unit,
     onNavigateToSetup: () -> Unit,
     modifier: Modifier = Modifier
@@ -123,6 +125,15 @@ fun DashboardScreen(
             ActiveTargetSummaryRow(
                 settings = settings,
                 onNavigateToSetup = onNavigateToSetup
+            )
+        }
+
+        // Direct Clones & Repeat Count Control Card
+        item {
+            CloneRepeatQuickCard(
+                settings = settings,
+                onCloneCountChange = onCloneCountChange,
+                onRepeatCountChange = onRepeatCountChange
             )
         }
 
@@ -523,19 +534,136 @@ private fun ActiveTargetSummaryRow(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${settings.targetCloneAppName} ×${settings.cloneCount}",
+                    text = "${settings.targetCloneAppName} ×${settings.cloneCount * settings.repeatCount}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (settings.clonesAlreadyCreated) "Clones Ready (Daily Mode)" else "1-Time Clone Pending",
+                    text = "${settings.cloneCount} clones × ${settings.repeatCount} repeat",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloneRepeatQuickCard(
+    settings: AutomationSettings,
+    onCloneCountChange: (Int) -> Unit,
+    onRepeatCountChange: (Int) -> Unit
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Clones & Repeat Setup",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = if (settings.continuousCloneLoop) {
+                            "∞ Loop"
+                        } else {
+                            "Total: ${settings.cloneCount * settings.repeatCount}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickNumberStepper(
+                    label = "Clones",
+                    value = settings.cloneCount,
+                    onDecrement = { onCloneCountChange(settings.cloneCount - 1) },
+                    onIncrement = { onCloneCountChange(settings.cloneCount + 1) },
+                    modifier = Modifier.weight(1f)
+                )
+                QuickNumberStepper(
+                    label = "Repeat",
+                    value = settings.repeatCount,
+                    onDecrement = { onRepeatCountChange(settings.repeatCount - 1) },
+                    onIncrement = { onRepeatCountChange(settings.repeatCount + 1) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickNumberStepper(
+    label: String,
+    value: Int,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "$value",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilledTonalButton(
+                    onClick = onDecrement,
+                    enabled = value > 1,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Text("-", fontWeight = FontWeight.Bold)
+                }
+                FilledTonalButton(
+                    onClick = onIncrement,
+                    enabled = value < 100,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Text("+", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

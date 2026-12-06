@@ -46,6 +46,8 @@ data class EngineRuntimeState(
     val currentCloneIndex: Int = 1,
     val notedCloneNumber: Int = 0,
     val totalClones: Int = 2,
+    val currentRepeatCycle: Int = 1,
+    val totalRepeatCycles: Int = 1,
     val currentDay: Int = 1,
     val adCountdownRemainingSec: Int = 0,
     val statusDetail: String = "Ready to automate",

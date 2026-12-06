@@ -28,6 +28,7 @@ class SettingsRepository(private val context: Context) {
         val TARGET_CLONE_APP_NAME = stringPreferencesKey("target_clone_app_name")
         val TARGET_CLONE_PACKAGE_HINT = stringPreferencesKey("target_clone_package_hint")
         val CLONE_COUNT = intPreferencesKey("clone_count")
+        val REPEAT_COUNT = intPreferencesKey("repeat_count")
         val CONTINUOUS_CLONE_LOOP = booleanPreferencesKey("continuous_clone_loop")
         val ONE_TIME_CLONE_SETUP = booleanPreferencesKey("one_time_clone_setup")
         val CLONES_ALREADY_CREATED = booleanPreferencesKey("clones_already_created")
@@ -74,7 +75,8 @@ class SettingsRepository(private val context: Context) {
             customCloneTargetEnabled = prefs[Keys.CUSTOM_CLONE_TARGET_ENABLED] ?: true,
             targetCloneAppName = prefs[Keys.TARGET_CLONE_APP_NAME] ?: "WIN379",
             targetClonePackageHint = prefs[Keys.TARGET_CLONE_PACKAGE_HINT] ?: "com.win379.app",
-            cloneCount = (prefs[Keys.CLONE_COUNT] ?: 2).coerceIn(1, 20),
+            cloneCount = (prefs[Keys.CLONE_COUNT] ?: 2).coerceIn(1, 100),
+            repeatCount = (prefs[Keys.REPEAT_COUNT] ?: 1).coerceIn(1, 100),
             continuousCloneLoop = prefs[Keys.CONTINUOUS_CLONE_LOOP] ?: false,
             oneTimeCloneSetupEnabled = prefs[Keys.ONE_TIME_CLONE_SETUP] ?: true,
             clonesAlreadyCreated = prefs[Keys.CLONES_ALREADY_CREATED] ?: false,
@@ -87,7 +89,7 @@ class SettingsRepository(private val context: Context) {
             activeDay = (prefs[Keys.ACTIVE_DAY] ?: 1).coerceIn(1, 7),
             minAdWaitSeconds = (prefs[Keys.MIN_AD_WAIT_SECONDS] ?: 7).coerceIn(3, 45),
             maxAdSkipClicks = (prefs[Keys.MAX_AD_SKIP_CLICKS] ?: 3).coerceIn(1, 5),
-            stepDelayMs = (prefs[Keys.STEP_DELAY_MS] ?: 250L).coerceIn(120L, 2500L),
+            stepDelayMs = (prefs[Keys.STEP_DELAY_MS] ?: 150L).coerceIn(80L, 2500L),
             popupKeywords = prefs[Keys.POPUP_KEYWORDS]
                 ?: "First Deposit,100% Cashback,Deposit Amount,Recharge,VIP,Notice,Update",
             useCalibratedFallback = prefs[Keys.USE_CALIBRATED_FALLBACK] ?: true,
@@ -98,15 +100,15 @@ class SettingsRepository(private val context: Context) {
             signInButtonX = prefs[Keys.SIGNIN_X] ?: 0.50f,
             signInButtonY = prefs[Keys.SIGNIN_Y] ?: 0.328f,
             guestOptionX = prefs[Keys.GUEST_X] ?: 0.50f,
-            guestOptionY = prefs[Keys.GUEST_Y] ?: 0.72f,
+            guestOptionY = prefs[Keys.GUEST_Y] ?: 0.645f,
             claimButtonX = prefs[Keys.CLAIM_X] ?: 0.50f,
             claimButtonY = prefs[Keys.CLAIM_Y] ?: 0.755f,
             claimOkX = prefs[Keys.CLAIM_OK_X] ?: 0.50f,
-            claimOkY = prefs[Keys.CLAIM_OK_Y] ?: 0.65f,
-            refreshBalanceX = prefs[Keys.REFRESH_BALANCE_X] ?: 0.36f,
-            refreshBalanceY = prefs[Keys.REFRESH_BALANCE_Y] ?: 0.21f,
-            quitOkX = prefs[Keys.QUIT_OK_X] ?: 0.65f,
-            quitOkY = prefs[Keys.QUIT_OK_Y] ?: 0.58f,
+            claimOkY = prefs[Keys.CLAIM_OK_Y] ?: 0.680f,
+            refreshBalanceX = prefs[Keys.REFRESH_BALANCE_X] ?: 0.395f,
+            refreshBalanceY = prefs[Keys.REFRESH_BALANCE_Y] ?: 0.355f,
+            quitOkX = prefs[Keys.QUIT_OK_X] ?: 0.625f,
+            quitOkY = prefs[Keys.QUIT_OK_Y] ?: 0.565f,
             adSkipTopRightX = prefs[Keys.AD_SKIP_RIGHT_X] ?: 0.91f,
             adSkipTopRightY = prefs[Keys.AD_SKIP_RIGHT_Y] ?: 0.065f,
             adSkipTopLeftX = prefs[Keys.AD_SKIP_LEFT_X] ?: 0.08f,
@@ -127,7 +129,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CUSTOM_CLONE_TARGET_ENABLED] = updated.customCloneTargetEnabled
             prefs[Keys.TARGET_CLONE_APP_NAME] = updated.targetCloneAppName
             prefs[Keys.TARGET_CLONE_PACKAGE_HINT] = updated.targetClonePackageHint
-            prefs[Keys.CLONE_COUNT] = updated.cloneCount.coerceIn(1, 20)
+            prefs[Keys.CLONE_COUNT] = updated.cloneCount.coerceIn(1, 100)
+            prefs[Keys.REPEAT_COUNT] = updated.repeatCount.coerceIn(1, 100)
             prefs[Keys.CONTINUOUS_CLONE_LOOP] = updated.continuousCloneLoop
             prefs[Keys.ONE_TIME_CLONE_SETUP] = updated.oneTimeCloneSetupEnabled
             prefs[Keys.CLONES_ALREADY_CREATED] = updated.clonesAlreadyCreated
@@ -140,7 +143,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ACTIVE_DAY] = updated.activeDay.coerceIn(1, 7)
             prefs[Keys.MIN_AD_WAIT_SECONDS] = updated.minAdWaitSeconds.coerceIn(3, 45)
             prefs[Keys.MAX_AD_SKIP_CLICKS] = updated.maxAdSkipClicks.coerceIn(1, 5)
-            prefs[Keys.STEP_DELAY_MS] = updated.stepDelayMs.coerceIn(120L, 2500L)
+            prefs[Keys.STEP_DELAY_MS] = updated.stepDelayMs.coerceIn(80L, 2500L)
             prefs[Keys.POPUP_KEYWORDS] = updated.popupKeywords
             prefs[Keys.USE_CALIBRATED_FALLBACK] = updated.useCalibratedFallback
             prefs[Keys.POPUP_CLOSE_X] = updated.popupCloseX

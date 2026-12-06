@@ -76,6 +76,7 @@ fun SetupScreen(
     onTargetCloneAppNameChange: (String) -> Unit,
     onSelectTargetCloneApp: (AppLaunchCandidate) -> Unit,
     onCloneCountChange: (Int) -> Unit,
+    onRepeatCountChange: (Int) -> Unit,
     onToggleContinuousCloneLoop: (Boolean) -> Unit,
     onToggleOneTimeCloneSetup: (Boolean) -> Unit,
     onSetClonesAlreadyCreated: (Boolean) -> Unit,
@@ -265,34 +266,118 @@ fun SetupScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Parallel Clones Count", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Text("Runs daily bonus on each clone", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            FilledTonalIconButton(
-                                onClick = { onCloneCountChange(settings.cloneCount - 1) },
-                                enabled = settings.cloneCount > 1,
-                                modifier = Modifier.testTag("decrease_clone_count")
-                            ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease clones")
+                    // Number of Clones to Create (editable + stepper + quick chips)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("How Many Clones to Create", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text("Creates this many clones per cycle (1–100)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(
-                                text = "${settings.cloneCount}",
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            )
-                            FilledTonalIconButton(
-                                onClick = { onCloneCountChange(settings.cloneCount + 1) },
-                                enabled = settings.cloneCount < 20,
-                                modifier = Modifier.testTag("increase_clone_count")
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Increase clones")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilledTonalIconButton(
+                                    onClick = { onCloneCountChange(settings.cloneCount - 1) },
+                                    enabled = settings.cloneCount > 1,
+                                    modifier = Modifier.testTag("decrease_clone_count")
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease clones")
+                                }
+                                OutlinedTextField(
+                                    value = settings.cloneCount.toString(),
+                                    onValueChange = { raw ->
+                                        raw.filter { it.isDigit() }.toIntOrNull()?.let { onCloneCountChange(it) }
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .testTag("input_clone_count")
+                                )
+                                FilledTonalIconButton(
+                                    onClick = { onCloneCountChange(settings.cloneCount + 1) },
+                                    enabled = settings.cloneCount < 100,
+                                    modifier = Modifier.testTag("increase_clone_count")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Increase clones")
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(1, 2, 5, 10, 20).forEach { preset ->
+                                AssistChip(
+                                    onClick = { onCloneCountChange(preset) },
+                                    label = { Text("$preset Clones") },
+                                    leadingIcon = if (settings.cloneCount == preset) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+
+                    // Number of Times to Repeat the Clone Process
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Repeat Process Count", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Total runs: ${settings.cloneCount} × ${settings.repeatCount} = ${settings.cloneCount * settings.repeatCount} clones",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilledTonalIconButton(
+                                    onClick = { onRepeatCountChange(settings.repeatCount - 1) },
+                                    enabled = settings.repeatCount > 1,
+                                    modifier = Modifier.testTag("decrease_repeat_count")
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease repeat count")
+                                }
+                                OutlinedTextField(
+                                    value = settings.repeatCount.toString(),
+                                    onValueChange = { raw ->
+                                        raw.filter { it.isDigit() }.toIntOrNull()?.let { onRepeatCountChange(it) }
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .testTag("input_repeat_count")
+                                )
+                                FilledTonalIconButton(
+                                    onClick = { onRepeatCountChange(settings.repeatCount + 1) },
+                                    enabled = settings.repeatCount < 100,
+                                    modifier = Modifier.testTag("increase_repeat_count")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Increase repeat count")
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(1, 2, 3, 5, 10).forEach { preset ->
+                                AssistChip(
+                                    onClick = { onRepeatCountChange(preset) },
+                                    label = { Text("${preset}× Repeat") },
+                                    leadingIcon = if (settings.repeatCount == preset) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null
+                                )
                             }
                         }
                     }
@@ -458,7 +543,7 @@ fun SetupScreen(
                         Slider(
                             value = settings.stepDelayMs.toFloat(),
                             onValueChange = { onStepDelayChange(it.roundToInt().toLong()) },
-                            valueRange = 120f..2000f
+                            valueRange = 80f..2000f
                         )
                     }
                 }
