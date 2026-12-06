@@ -225,6 +225,7 @@ fun TapFlowApp(viewModel: MainViewModel) {
                             onToggleFloatingController = viewModel::toggleFloatingController,
                             onAdWaitSecondsChange = viewModel::updateAdWaitSeconds,
                             onMaxAdSkipClicksChange = viewModel::updateMaxAdSkipClicks,
+                            onStepDelayChange = viewModel::updateStepDelayMs,
                             onPopupKeywordsChange = viewModel::updatePopupKeywords,
                             onCalibrateTarget = viewModel::startCalibration
                         )

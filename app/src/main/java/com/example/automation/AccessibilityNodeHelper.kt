@@ -40,7 +40,10 @@ data class NodeSnapshot(
 
 object AccessibilityNodeHelper {
 
-    private val countdownRegex = Regex("""(?:reward\s*in|close\s*in|skip\s*in|in)?\s*(\d{1,2})\s*(?:seconds?|secs?|s)\b""", RegexOption.IGNORE_CASE)
+    private val countdownRegex = Regex(
+        """(?:reward\s*in|close\s*in|skip\s*in|in)?\s*(\d{1,2})\s*(?:seconds?|secs?|s)\b""",
+        RegexOption.IGNORE_CASE
+    )
     private val currencyRegex = Regex("""(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
 
     fun collectScreenNodes(service: AccessibilityService): List<NodeSnapshot> {
@@ -99,7 +102,9 @@ object AccessibilityNodeHelper {
     fun findBestMatchingNode(
         nodes: List<NodeSnapshot>,
         keywords: List<String>,
-        clickablePreferred: Boolean = true
+        clickablePreferred: Boolean = true,
+        minTopY: Int = 0,
+        excludeEditable: Boolean = false
     ): NodeSnapshot? {
         val cleaned = keywords.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return null
@@ -108,6 +113,9 @@ object AccessibilityNodeHelper {
         var bestScore = Int.MIN_VALUE
 
         for (node in nodes) {
+            if (node.bounds.centerY() < minTopY) continue
+            if (excludeEditable && node.isEditable) continue
+
             val label = node.combinedLabel
             val viewId = node.viewId
             if (label.isBlank() && viewId.isBlank()) continue
@@ -133,28 +141,134 @@ object AccessibilityNodeHelper {
         return bestNode
     }
 
+    /**
+     * Finds genuine close/skip/dismiss icons without falsely matching words containing the letter "x"
+     * (like "FlyX", "1000x", or "EXPANDED") or top-bar notification bells.
+     */
     fun findCloseIconNode(
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int,
+        screenHeight: Int,
+        isAdScreen: Boolean = false
+    ): NodeSnapshot? {
+        val multiCharKeywords = listOf("close", "dismiss", "cancel", "skip", ">>", "no thanks")
+        val exactCloseGlyphs = setOf("x", "×", "✕", "✖", "╳")
+        val minY = if (isAdScreen) 0f else screenHeight * 0.085f
+
+        var bestMatch: NodeSnapshot? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (node in nodes) {
+            val cy = node.bounds.centerY().toFloat()
+            val cx = node.bounds.centerX().toFloat()
+            if (cy < minY || cy > screenHeight * 0.45f) continue
+            if (node.bounds.width() > screenWidth * 0.42f || node.bounds.height() > screenHeight * 0.16f) continue
+
+            val label = node.combinedLabel
+            val viewIdLower = node.viewId.lowercase()
+            var score = 0
+
+            if (exactCloseGlyphs.any { label.equals(it, ignoreCase = true) }) {
+                score = 120
+            } else if (multiCharKeywords.any { kw ->
+                    label.equals(kw, ignoreCase = true) || label.contains(kw, ignoreCase = true)
+                }
+            ) {
+                score = 100
+            } else if (viewIdLower.contains("close") ||
+                viewIdLower.contains("dismiss") ||
+                viewIdLower.contains("skip") ||
+                viewIdLower.contains("cancel")
+            ) {
+                score = 90
+            }
+
+            if (score > 0) {
+                if (node.isClickable) score += 15
+                if (cx > screenWidth * 0.72f) score += 10
+                if (score > bestScore) {
+                    bestScore = score
+                    bestMatch = node
+                }
+            }
+        }
+
+        if (bestMatch != null) return bestMatch
+
+        // Heuristic fallback for unlabeled icon close buttons in the popup/ad top-right corner
+        return nodes.firstOrNull { node ->
+            val cy = node.bounds.centerY().toFloat()
+            val cx = node.bounds.centerX().toFloat()
+            val inBand = cy in (if (isAdScreen) screenHeight * 0.02f else screenHeight * 0.095f)..(screenHeight * 0.30f)
+            val inCorner = cx > screenWidth * 0.78f || (isAdScreen && cx < screenWidth * 0.22f)
+            val compactSize = node.bounds.width() in 28..180 && node.bounds.height() in 28..180
+            val isActionClass = node.className.contains("Image", ignoreCase = true) ||
+                node.className.contains("Button", ignoreCase = true) ||
+                node.isClickable
+            inBand && inCorner && compactSize && isActionClass && node.isEnabled
+        }
+    }
+
+    /**
+     * Locates the green circular '+' FAB in Clone Master's bottom-right corner.
+     */
+    fun findCloneMasterPlusFab(
         nodes: List<NodeSnapshot>,
         screenWidth: Int,
         screenHeight: Int
     ): NodeSnapshot? {
-        val explicitKeywords = listOf("close", "dismiss", "cancel", "skip", ">>", "×", "✕", "x", "no thanks")
-        findBestMatchingNode(nodes, explicitKeywords, clickablePreferred = true)?.let { matched ->
-            if (matched.bounds.width() < screenWidth * 0.45f) {
-                return matched
-            }
+        val explicit = findBestMatchingNode(
+            nodes = nodes,
+            keywords = listOf("fab", "add_app", "btn_add", "Add App", "+"),
+            clickablePreferred = true,
+            minTopY = (screenHeight * 0.65f).toInt()
+        )
+        if (explicit != null) return explicit
+
+        return nodes.filter { node ->
+            val cx = node.bounds.centerX().toFloat()
+            val cy = node.bounds.centerY().toFloat()
+            val inBottomRight = cx > screenWidth * 0.70f && cy in (screenHeight * 0.72f)..(screenHeight * 0.94f)
+            val isFabSize = node.bounds.width() in 70..260 && node.bounds.height() in 70..260
+            inBottomRight && isFabSize && node.isClickable && node.isEnabled
+        }.minByOrNull { it.bounds.width() }
+    }
+
+    /**
+     * Locates the top-right magnifying glass Search icon on Clone Master's App Picker screen.
+     */
+    fun findAppPickerSearchIcon(
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): NodeSnapshot? {
+        val explicit = findBestMatchingNode(
+            nodes = nodes,
+            keywords = listOf("search", "action_search", "menu_search"),
+            clickablePreferred = true
+        )
+        if (explicit != null && explicit.bounds.centerY() < screenHeight * 0.16f && !explicit.isEditable) {
+            return explicit
         }
 
-        // Heuristic: small clickable button/image in top-right or top-left zone
-        return nodes.firstOrNull { node ->
-            val inTopBand = node.bounds.centerY() < screenHeight * 0.32f
-            val inCorner = node.bounds.centerX() > screenWidth * 0.72f || node.bounds.centerX() < screenWidth * 0.25f
-            val compactSize = node.bounds.width() in 20..200 && node.bounds.height() in 20..200
-            val isActionClass = node.className.contains("Image", ignoreCase = true) ||
-                node.className.contains("Button", ignoreCase = true) ||
-                node.isClickable
-            inTopBand && inCorner && compactSize && isActionClass && node.isEnabled
-        }
+        return nodes.filter { node ->
+            val cx = node.bounds.centerX().toFloat()
+            val cy = node.bounds.centerY().toFloat()
+            val inHeader = cy in (screenHeight * 0.03f)..(screenHeight * 0.14f)
+            val inRightZone = cx in (screenWidth * 0.70f)..(screenWidth * 0.90f)
+            val compact = node.bounds.width() in 40..200 && node.bounds.height() in 40..200
+            inHeader && inRightZone && compact && node.isClickable && node.isEnabled
+        }.minByOrNull { it.bounds.left }
+    }
+
+    fun isOnCloneMasterAppPicker(nodes: List<NodeSnapshot>): Boolean {
+        val hasPackageRows = nodes.count {
+            it.text.startsWith("com.", ignoreCase = true) ||
+                it.text.startsWith("org.", ignoreCase = true)
+        } >= 2
+        val hasHotHeader = nodes.any { it.text.equals("HOT", ignoreCase = true) }
+        val hasSearchField = nodes.any { it.isEditable && it.bounds.centerY() < 400 }
+        return hasPackageRows || hasHotHeader || hasSearchField
     }
 
     fun screenContainsAnyKeyword(nodes: List<NodeSnapshot>, keywords: List<String>): String? {
@@ -201,7 +315,6 @@ object AccessibilityNodeHelper {
         }
         if (extractAdCountdownSeconds(nodes) != null) return true
 
-        val adHints = listOf("Reward in", "Google Play", "Sponsored", "Skip video", "Install", "Close Ad")
         val hasGooglePlay = nodes.any { it.combinedLabel.contains("Google Play", ignoreCase = true) }
         val hasOpenOrInstall = nodes.any {
             it.combinedLabel.equals("Open", ignoreCase = true) ||
@@ -209,7 +322,7 @@ object AccessibilityNodeHelper {
         }
         if (hasGooglePlay && hasOpenOrInstall) return true
 
-        return screenContainsAnyKeyword(nodes, adHints.take(2)) != null
+        return screenContainsAnyKeyword(nodes, listOf("Reward in", "Skip video", "Close Ad")) != null
     }
 
     fun extractPrimaryBalance(nodes: List<NodeSnapshot>): Pair<String, Double?> {
@@ -250,7 +363,7 @@ object AccessibilityNodeHelper {
         val safeX = x.coerceAtLeast(1f)
         val safeY = y.coerceAtLeast(1f)
         val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 40L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
         return suspendCancellableCoroutine { cont ->
@@ -279,7 +392,7 @@ object AccessibilityNodeHelper {
         startY: Float,
         endX: Float,
         endY: Float,
-        durationMs: Long = 380L
+        durationMs: Long = 240L
     ): Boolean {
         val path = Path().apply {
             moveTo(startX.coerceAtLeast(1f), startY.coerceAtLeast(1f))
@@ -310,6 +423,7 @@ object AccessibilityNodeHelper {
 
     fun setNodeText(node: NodeSnapshot, value: String): Boolean {
         val raw = node.rawNode ?: return false
+        raw.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
         }

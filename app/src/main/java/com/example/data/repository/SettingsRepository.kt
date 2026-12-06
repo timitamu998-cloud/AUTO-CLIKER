@@ -75,12 +75,12 @@ class SettingsRepository(private val context: Context) {
             activeDay = (prefs[Keys.ACTIVE_DAY] ?: 1).coerceIn(1, 7),
             minAdWaitSeconds = (prefs[Keys.MIN_AD_WAIT_SECONDS] ?: 8).coerceIn(3, 45),
             maxAdSkipClicks = (prefs[Keys.MAX_AD_SKIP_CLICKS] ?: 3).coerceIn(1, 5),
-            stepDelayMs = (prefs[Keys.STEP_DELAY_MS] ?: 1600L).coerceIn(600L, 5000L),
+            stepDelayMs = (prefs[Keys.STEP_DELAY_MS] ?: 650L).coerceIn(250L, 4000L),
             popupKeywords = prefs[Keys.POPUP_KEYWORDS]
                 ?: "First Deposit,100% Cashback,Deposit Amount,Recharge,VIP,Notice,Update",
             useCalibratedFallback = prefs[Keys.USE_CALIBRATED_FALLBACK] ?: true,
-            popupCloseX = prefs[Keys.POPUP_CLOSE_X] ?: 0.93f,
-            popupCloseY = prefs[Keys.POPUP_CLOSE_Y] ?: 0.12f,
+            popupCloseX = prefs[Keys.POPUP_CLOSE_X] ?: 0.933f,
+            popupCloseY = prefs[Keys.POPUP_CLOSE_Y] ?: 0.120f,
             giftPopupCloseX = prefs[Keys.GIFT_POPUP_CLOSE_X] ?: 0.89f,
             giftPopupCloseY = prefs[Keys.GIFT_POPUP_CLOSE_Y] ?: 0.25f,
             signInButtonX = prefs[Keys.SIGNIN_X] ?: 0.50f,
@@ -119,7 +119,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ACTIVE_DAY] = updated.activeDay.coerceIn(1, 7)
             prefs[Keys.MIN_AD_WAIT_SECONDS] = updated.minAdWaitSeconds.coerceIn(3, 45)
             prefs[Keys.MAX_AD_SKIP_CLICKS] = updated.maxAdSkipClicks.coerceIn(1, 5)
-            prefs[Keys.STEP_DELAY_MS] = updated.stepDelayMs.coerceIn(600L, 5000L)
+            prefs[Keys.STEP_DELAY_MS] = updated.stepDelayMs.coerceIn(250L, 4000L)
             prefs[Keys.POPUP_KEYWORDS] = updated.popupKeywords
             prefs[Keys.USE_CALIBRATED_FALLBACK] = updated.useCalibratedFallback
             prefs[Keys.POPUP_CLOSE_X] = updated.popupCloseX

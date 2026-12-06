@@ -230,6 +230,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateStepDelayMs(delayMs: Long) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(stepDelayMs = delayMs.coerceIn(250L, 4000L)) }
+        }
+    }
+
     fun updateMaxAdSkipClicks(clicks: Int) {
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(maxAdSkipClicks = clicks.coerceIn(1, 5)) }

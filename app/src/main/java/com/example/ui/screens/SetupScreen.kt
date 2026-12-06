@@ -85,6 +85,7 @@ fun SetupScreen(
     onToggleFloatingController: (Boolean) -> Unit,
     onAdWaitSecondsChange: (Int) -> Unit,
     onMaxAdSkipClicksChange: (Int) -> Unit,
+    onStepDelayChange: (Long) -> Unit,
     onPopupKeywordsChange: (String) -> Unit,
     onCalibrateTarget: (CalibrationTarget) -> Unit,
     modifier: Modifier = Modifier
@@ -420,6 +421,19 @@ fun SetupScreen(
                         onCheckedChange = onToggleFloatingController,
                         testTag = "toggle_floating_controller"
                     )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Automation Speed (Step Delay): ${settings.stepDelayMs}ms",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Slider(
+                            value = settings.stepDelayMs.toFloat(),
+                            onValueChange = { onStepDelayChange(it.roundToInt().toLong()) },
+                            valueRange = 250f..2500f
+                        )
+                    }
                 }
             }
         }
