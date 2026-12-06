@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Launch
 import androidx.compose.material.icons.rounded.Remove
@@ -53,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLaunchCandidate
 import com.example.data.model.AutomationSettings
-import com.example.data.model.CalibrationTarget
 import kotlin.math.roundToInt
 
 private enum class AppPickerMode {
@@ -72,27 +70,16 @@ fun SetupScreen(
     onLaunchAppNameChange: (String) -> Unit,
     onSelectLaunchApp: (AppLaunchCandidate) -> Unit,
     onTestLaunchApp: () -> Unit,
-    onToggleCustomCloneTarget: (Boolean) -> Unit,
     onTargetCloneAppNameChange: (String) -> Unit,
     onSelectTargetCloneApp: (AppLaunchCandidate) -> Unit,
-    onCloneCountChange: (Int) -> Unit,
     onRepeatCountChange: (Int) -> Unit,
-    onToggleContinuousCloneLoop: (Boolean) -> Unit,
-    onToggleOneTimeCloneSetup: (Boolean) -> Unit,
-    onSetClonesAlreadyCreated: (Boolean) -> Unit,
-    onToggleDismissPopups: (Boolean) -> Unit,
-    onToggleGuestSignUp: (Boolean) -> Unit,
+    onToggleContinuousLoop: (Boolean) -> Unit,
     onToggleSmartAdSkip: (Boolean) -> Unit,
-    onToggleDailyBonusClaim: (Boolean) -> Unit,
-    onToggleAutoRefreshBalance: (Boolean) -> Unit,
-    onToggleAutoExitAfterClaim: (Boolean) -> Unit,
     onToggleFloatingController: (Boolean) -> Unit,
     onToggleTapIndicator: (Boolean) -> Unit,
     onAdWaitSecondsChange: (Int) -> Unit,
     onMaxAdSkipClicksChange: (Int) -> Unit,
     onStepDelayChange: (Long) -> Unit,
-    onPopupKeywordsChange: (String) -> Unit,
-    onCalibrateTarget: (CalibrationTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var pickerMode by remember { mutableStateOf<AppPickerMode?>(null) }
@@ -105,7 +92,7 @@ fun SetupScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Card 1: Which App to Open First (Editable Label + Toggle)
+        // Card 1: App to Open First
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -123,12 +110,12 @@ fun SetupScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "1. App to Open First",
+                                text = "1. Open App Before Steps",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Type the exact app name shown on your phone screen (e.g. Gallery or Clone Master)",
+                                text = "When ON, opens this app first (e.g. Clone Master). Turn OFF to start directly on your current screen.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -180,17 +167,19 @@ fun SetupScreen(
                             enabled = settings.customLaunchAppEnabled,
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("pick_launch_app_button")
                         ) {
                             Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Pick Installed App")
+                            Text("Pick App")
                         }
                         Button(
                             onClick = onTestLaunchApp,
                             enabled = isServiceConnected,
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("test_launch_setup_button")
                         ) {
                             Icon(Icons.Rounded.Launch, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -202,7 +191,7 @@ fun SetupScreen(
             }
         }
 
-        // Card 2: Which App to Clone Inside Clone Master (Editable + Toggle + One-Time Clone)
+        // Card 2: Last Clone Target & Repeat Loop
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -213,35 +202,21 @@ fun SetupScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "2. App to Clone & Automate",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Customize which app Clone Master should clone & run daily bonus checks on",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.customCloneTargetEnabled,
-                            onCheckedChange = onToggleCustomCloneTarget,
-                            modifier = Modifier.testTag("toggle_custom_clone_target")
-                        )
-                    }
+                    Text(
+                        text = "2. Last Clone Target & Repeat",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Used by 'Open Last Clone' steps to detect and tap the newest/last created clone card.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     OutlinedTextField(
                         value = settings.targetCloneAppName,
                         onValueChange = onTargetCloneAppNameChange,
-                        enabled = settings.customCloneTargetEnabled,
-                        label = { Text("Target App to Clone") },
+                        label = { Text("Cloned App Name") },
                         placeholder = { Text("WIN379") },
                         singleLine = true,
                         modifier = Modifier
@@ -255,162 +230,63 @@ fun SetupScreen(
                             searchQuery = ""
                             pickerMode = AppPickerMode.CLONE_TARGET
                         },
-                        enabled = settings.customCloneTargetEnabled,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(48.dp)
                             .testTag("pick_clone_target_button")
                     ) {
                         Icon(Icons.Rounded.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Select Target App from Device")
+                        Text("Pick Cloned App from Device")
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-                    // Number of Clones to Create (editable + stepper + quick chips)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("How Many Clones to Create", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                Text("Creates this many clones per cycle (1–100)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                FilledTonalIconButton(
-                                    onClick = { onCloneCountChange(settings.cloneCount - 1) },
-                                    enabled = settings.cloneCount > 1,
-                                    modifier = Modifier.testTag("decrease_clone_count")
-                                ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease clones")
-                                }
-                                OutlinedTextField(
-                                    value = settings.cloneCount.toString(),
-                                    onValueChange = { raw ->
-                                        raw.filter { it.isDigit() }.toIntOrNull()?.let { onCloneCountChange(it) }
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .testTag("input_clone_count")
-                                )
-                                FilledTonalIconButton(
-                                    onClick = { onCloneCountChange(settings.cloneCount + 1) },
-                                    enabled = settings.cloneCount < 100,
-                                    modifier = Modifier.testTag("increase_clone_count")
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Increase clones")
-                                }
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Repeat Workflow Count", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            Text("How many times to repeat all enabled steps", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(1, 2, 5, 10, 20).forEach { preset ->
-                                AssistChip(
-                                    onClick = { onCloneCountChange(preset) },
-                                    label = { Text("$preset Clones") },
-                                    leadingIcon = if (settings.cloneCount == preset) {
-                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                    } else null
-                                )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalIconButton(
+                                onClick = { onRepeatCountChange(settings.repeatCount - 1) },
+                                enabled = settings.repeatCount > 1 && !settings.continuousLoop,
+                                modifier = Modifier.testTag("decrease_repeat_count")
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "Decrease repeat count")
                             }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-
-                    // Number of Times to Repeat the Clone Process
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Repeat Process Count", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "Total runs: ${settings.cloneCount} × ${settings.repeatCount} = ${settings.cloneCount * settings.repeatCount} clones",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                FilledTonalIconButton(
-                                    onClick = { onRepeatCountChange(settings.repeatCount - 1) },
-                                    enabled = settings.repeatCount > 1,
-                                    modifier = Modifier.testTag("decrease_repeat_count")
-                                ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "Decrease repeat count")
-                                }
-                                OutlinedTextField(
-                                    value = settings.repeatCount.toString(),
-                                    onValueChange = { raw ->
-                                        raw.filter { it.isDigit() }.toIntOrNull()?.let { onRepeatCountChange(it) }
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .testTag("input_repeat_count")
-                                )
-                                FilledTonalIconButton(
-                                    onClick = { onRepeatCountChange(settings.repeatCount + 1) },
-                                    enabled = settings.repeatCount < 100,
-                                    modifier = Modifier.testTag("increase_repeat_count")
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Increase repeat count")
-                                }
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(1, 2, 3, 5, 10).forEach { preset ->
-                                AssistChip(
-                                    onClick = { onRepeatCountChange(preset) },
-                                    label = { Text("${preset}× Repeat") },
-                                    leadingIcon = if (settings.repeatCount == preset) {
-                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                    } else null
-                                )
+                            Text(
+                                text = "${settings.repeatCount}×",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                            FilledTonalIconButton(
+                                onClick = { onRepeatCountChange(settings.repeatCount + 1) },
+                                enabled = settings.repeatCount < 100 && !settings.continuousLoop,
+                                modifier = Modifier.testTag("increase_repeat_count")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Increase repeat count")
                             }
                         }
                     }
 
                     SettingToggleRow(
-                        title = "Continuous New Clone Loop",
-                        subtitle = "Keeps creating next clone (#7 → #8 → #9...) until Stop",
-                        checked = settings.continuousCloneLoop,
-                        onCheckedChange = onToggleContinuousCloneLoop,
+                        title = "Continuous Infinite Loop",
+                        subtitle = "Keeps repeating your manual steps until you press Stop",
+                        checked = settings.continuousLoop,
+                        onCheckedChange = onToggleContinuousLoop,
                         testTag = "toggle_continuous_clone_loop"
-                    )
-
-                    SettingToggleRow(
-                        title = "Auto-Create New Clones (+ Button)",
-                        subtitle = "Taps + → searches app → notes clone # → opens immediately",
-                        checked = settings.oneTimeCloneSetupEnabled,
-                        onCheckedChange = onToggleOneTimeCloneSetup,
-                        testTag = "toggle_one_time_clone"
-                    )
-
-                    SettingToggleRow(
-                        title = "Use Existing Clones Only",
-                        subtitle = if (settings.clonesAlreadyCreated) "ON: Opens existing clones without pressing +" else "OFF: Creates fresh clone each cycle",
-                        checked = settings.clonesAlreadyCreated,
-                        onCheckedChange = onSetClonesAlreadyCreated,
-                        testTag = "toggle_clones_already_created"
                     )
                 }
             }
         }
 
-        // Card 3: Smart Popups, Guest Sign-Up, Ads & Bonus Toggles
+        // Card 3: Ad Analyzing System & Visual Markers
         item {
             Card(
                 shape = MaterialTheme.shapes.large,
@@ -422,41 +298,14 @@ fun SetupScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "3. Intelligent Automation Toggles",
+                        text = "3. Ad Analyzer & Visual Controls",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
 
                     SettingToggleRow(
-                        title = "Dismiss Unwanted Popups (X)",
-                        subtitle = "Auto-closes First Deposit, Cashback & promo modals",
-                        checked = settings.dismissPopupsEnabled,
-                        onCheckedChange = onToggleDismissPopups,
-                        testTag = "toggle_dismiss_popups"
-                    )
-
-                    if (settings.dismissPopupsEnabled) {
-                        OutlinedTextField(
-                            value = settings.popupKeywords,
-                            onValueChange = onPopupKeywordsChange,
-                            label = { Text("Popup Trigger Keywords (comma separated)") },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("input_popup_keywords")
-                        )
-                    }
-
-                    SettingToggleRow(
-                        title = "Guest Account Sign-Up",
-                        subtitle = "Clicks Sign In / Sign Up and selects Guest login",
-                        checked = settings.guestSignUpEnabled,
-                        onCheckedChange = onToggleGuestSignUp,
-                        testTag = "toggle_guest_signup"
-                    )
-
-                    SettingToggleRow(
-                        title = "Smart Ad Timer & Multi-Skip",
-                        subtitle = "Waits compulsory ad countdown, then skips up to ${settings.maxAdSkipClicks}×",
+                        title = "Ad Analyzing System (Anytime Skip)",
+                        subtitle = "Automatically detects ads between any steps, waits timer & skips up to ${settings.maxAdSkipClicks}×",
                         checked = settings.smartAdSkipEnabled,
                         onCheckedChange = onToggleSmartAdSkip,
                         testTag = "toggle_smart_ad_skip"
@@ -504,27 +353,11 @@ fun SetupScreen(
                     }
 
                     SettingToggleRow(
-                        title = "7-Day Gift Claim & OK",
-                        subtitle = "Clicks Claim and taps OK on reward dialog",
-                        checked = settings.dailyBonusClaimEnabled,
-                        onCheckedChange = onToggleDailyBonusClaim,
-                        testTag = "toggle_daily_bonus_claim"
-                    )
-
-                    SettingToggleRow(
-                        title = "Refresh Amount After Claim",
-                        subtitle = "Taps refresh icon next to ₹ balance to verify credit",
-                        checked = settings.autoRefreshBalanceEnabled,
-                        onCheckedChange = onToggleAutoRefreshBalance,
-                        testTag = "toggle_auto_refresh_balance"
-                    )
-
-                    SettingToggleRow(
-                        title = "Auto Exit App (Back → Quit OK)",
-                        subtitle = "Exits cloned app via Back + Quit OK before next clone",
-                        checked = settings.autoExitAppAfterClaim,
-                        onCheckedChange = onToggleAutoExitAfterClaim,
-                        testTag = "toggle_auto_exit_after_claim"
+                        title = "Show Tap Location Marker",
+                        subtitle = "Displays a glowing mark on screen wherever TapFlow clicks",
+                        checked = settings.showTapIndicator,
+                        onCheckedChange = onToggleTapIndicator,
+                        testTag = "toggle_tap_indicator"
                     )
 
                     SettingToggleRow(
@@ -535,17 +368,9 @@ fun SetupScreen(
                         testTag = "toggle_floating_controller"
                     )
 
-                    SettingToggleRow(
-                        title = "Show Tap Location Marker",
-                        subtitle = "Displays a glowing mark on screen wherever TapFlow clicks",
-                        checked = settings.showTapIndicator,
-                        onCheckedChange = onToggleTapIndicator,
-                        testTag = "toggle_tap_indicator"
-                    )
-
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Turbo Speed (Step Delay): ${settings.stepDelayMs}ms",
+                            text = "Minimum Pace Delay: ${settings.stepDelayMs}ms",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -558,91 +383,8 @@ fun SetupScreen(
                 }
             }
         }
-
-        // Card 4: Fallback Tap Calibration
-        item {
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "4. Screen Coordinate Calibration",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Pre-calibrated from your screenshots. Tap Calibrate if a game renders custom canvas buttons without text nodes.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    CalibrationRow(
-                        label = "Popup Close (X)",
-                        x = settings.popupCloseX,
-                        y = settings.popupCloseY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.POPUP_CLOSE) }
-                    )
-                    CalibrationRow(
-                        label = "Sign In / Sign Up",
-                        x = settings.signInButtonX,
-                        y = settings.signInButtonY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.SIGN_IN_BUTTON) }
-                    )
-                    CalibrationRow(
-                        label = "Guest Sign-Up Button",
-                        x = settings.guestOptionX,
-                        y = settings.guestOptionY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.GUEST_OPTION) }
-                    )
-                    CalibrationRow(
-                        label = "7-Day Gift Claim Button",
-                        x = settings.claimButtonX,
-                        y = settings.claimButtonY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.CLAIM_BUTTON) }
-                    )
-                    CalibrationRow(
-                        label = "Claim OK Dialog",
-                        x = settings.claimOkX,
-                        y = settings.claimOkY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.CLAIM_OK) }
-                    )
-                    CalibrationRow(
-                        label = "Amount Refresh Icon",
-                        x = settings.refreshBalanceX,
-                        y = settings.refreshBalanceY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.REFRESH_BALANCE) }
-                    )
-                    CalibrationRow(
-                        label = "Quit App OK Button",
-                        x = settings.quitOkX,
-                        y = settings.quitOkY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.QUIT_OK) }
-                    )
-                    CalibrationRow(
-                        label = "Ad Skip / Close (Top Right)",
-                        x = settings.adSkipTopRightX,
-                        y = settings.adSkipTopRightY,
-                        enabled = isServiceConnected,
-                        onCalibrate = { onCalibrateTarget(CalibrationTarget.AD_SKIP_TOP_RIGHT) }
-                    )
-                }
-            }
-        }
     }
 
-    // Installed Apps Picker Bottom Sheet
     pickerMode?.let { mode ->
         ModalBottomSheet(onDismissRequest = { pickerMode = null }) {
             Column(
@@ -652,7 +394,7 @@ fun SetupScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = if (mode == AppPickerMode.LAUNCH_APP) "Select App to Open First" else "Select App to Clone",
+                    text = if (mode == AppPickerMode.LAUNCH_APP) "Select App to Open First" else "Select Cloned App Name",
                     style = MaterialTheme.typography.titleLarge
                 )
                 OutlinedTextField(
@@ -727,37 +469,5 @@ private fun SettingToggleRow(
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
         )
-    }
-}
-
-@Composable
-private fun CalibrationRow(
-    label: String,
-    x: Float,
-    y: Float,
-    enabled: Boolean,
-    onCalibrate: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = label, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = "Position: ${(x * 100).roundToInt()}%, ${(y * 100).roundToInt()}%",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        OutlinedButton(
-            onClick = onCalibrate,
-            enabled = enabled
-        ) {
-            Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Calibrate")
-        }
     }
 }

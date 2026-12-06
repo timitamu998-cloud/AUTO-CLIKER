@@ -2,10 +2,8 @@ package com.example.data.repository
 
 import android.content.Context
 import android.content.Intent
-import com.example.data.local.AutomationRuleEntity
-import com.example.data.local.BonusClaimStatus
-import com.example.data.local.CloneBonusRecord
-import com.example.data.local.RuleActionType
+import com.example.data.local.ManualStepEntity
+import com.example.data.local.ManualStepType
 import com.example.data.local.TapFlowDao
 import com.example.data.model.AppLaunchCandidate
 import kotlinx.coroutines.flow.Flow
@@ -15,85 +13,96 @@ class AutomationRepository(
     private val context: Context,
     private val dao: TapFlowDao
 ) {
-    val bonusRecordsFlow: Flow<List<CloneBonusRecord>> = dao.observeAllBonusRecords()
-    val rulesFlow: Flow<List<AutomationRuleEntity>> = dao.observeAllRules()
+    val manualStepsFlow: Flow<List<ManualStepEntity>> = dao.observeAllSteps()
 
-    suspend fun ensureDefaultsSeeded(targetAppName: String, cloneCount: Int) {
-        val existingRules = dao.observeAllRules().first()
-        if (existingRules.isEmpty()) {
-            dao.insertRules(defaultRules())
-        }
-        syncSevenDayGrid(targetAppName, cloneCount)
-    }
-
-    suspend fun syncSevenDayGrid(targetAppName: String, cloneCount: Int) {
-        val existing = dao.observeAllBonusRecords().first()
-        val toInsert = mutableListOf<CloneBonusRecord>()
-        for (day in 1..7) {
-            for (cloneIdx in 1..cloneCount.coerceIn(1, 5)) {
-                val exists = existing.any { it.dayNumber == day && it.cloneIndex == cloneIdx }
-                if (!exists) {
-                    toInsert.add(
-                        CloneBonusRecord(
-                            dayNumber = day,
-                            cloneIndex = cloneIdx,
-                            targetAppName = targetAppName,
-                            status = BonusClaimStatus.PENDING,
-                            rewardText = expectedRewardHint(day)
-                        )
-                    )
-                }
-            }
-        }
-        if (toInsert.isNotEmpty()) {
-            dao.insertBonusRecords(toInsert)
+    suspend fun ensureDefaultsSeeded(targetAppName: String) {
+        val existing = dao.observeAllSteps().first()
+        if (existing.isEmpty()) {
+            dao.insertSteps(defaultManualSteps(targetAppName.ifBlank { "WIN379" }))
         }
     }
 
-    suspend fun recordBonusResult(
-        dayNumber: Int,
-        cloneIndex: Int,
-        targetAppName: String,
-        status: String,
-        rewardText: String,
-        preBalance: String,
-        postBalance: String,
-        verifiedAdded: Boolean
-    ) {
-        val existing = dao.getBonusRecord(dayNumber, cloneIndex)
-        dao.upsertBonusRecord(
-            CloneBonusRecord(
-                id = existing?.id ?: 0,
-                dayNumber = dayNumber,
-                cloneIndex = cloneIndex,
-                targetAppName = targetAppName,
-                status = status,
-                rewardText = rewardText.ifBlank { expectedRewardHint(dayNumber) },
-                preBalance = preBalance,
-                postBalance = postBalance,
-                verifiedAdded = verifiedAdded,
-                updatedAtMs = System.currentTimeMillis()
+    suspend fun getEnabledStepsOnce(): List<ManualStepEntity> = dao.getEnabledStepsOnce()
+
+    suspend fun getAllStepsOnce(): List<ManualStepEntity> = dao.getAllStepsOnce()
+
+    suspend fun addStep(
+        title: String,
+        actionType: String,
+        xNorm: Float,
+        yNorm: Float,
+        inputText: String,
+        delayBeforeMs: Long
+    ): Int {
+        val existing = dao.getAllStepsOnce()
+        val nextOrder = (existing.maxOfOrNull { it.stepOrder } ?: 0) + 1
+        val newId = dao.insertStep(
+            ManualStepEntity(
+                stepOrder = nextOrder,
+                title = title.ifBlank { "Step $nextOrder" },
+                actionType = actionType,
+                xNorm = xNorm.coerceIn(0.02f, 0.98f),
+                yNorm = yNorm.coerceIn(0.02f, 0.98f),
+                inputText = inputText,
+                delayBeforeMs = delayBeforeMs.coerceIn(50L, 15000L),
+                isEnabled = true
+            )
+        )
+        return newId.toInt()
+    }
+
+    suspend fun updateStep(step: ManualStepEntity) {
+        dao.updateStep(
+            step.copy(
+                xNorm = step.xNorm.coerceIn(0.02f, 0.98f),
+                yNorm = step.yNorm.coerceIn(0.02f, 0.98f),
+                delayBeforeMs = step.delayBeforeMs.coerceIn(50L, 15000L)
             )
         )
     }
 
-    suspend fun resetSevenDayLog(targetAppName: String, cloneCount: Int) {
-        dao.clearAllBonusRecords()
-        syncSevenDayGrid(targetAppName, cloneCount)
+    suspend fun updateStepCoordinates(stepId: Int, xNorm: Float, yNorm: Float) {
+        val existing = dao.getStepById(stepId) ?: return
+        dao.updateStep(
+            existing.copy(
+                xNorm = xNorm.coerceIn(0.02f, 0.98f),
+                yNorm = yNorm.coerceIn(0.02f, 0.98f)
+            )
+        )
     }
 
-    suspend fun getEnabledRulesOnce(): List<AutomationRuleEntity> = dao.getEnabledRulesOnce()
-
-    suspend fun toggleRule(rule: AutomationRuleEntity) {
-        dao.updateRule(rule.copy(isEnabled = !rule.isEnabled))
+    suspend fun toggleStepEnabled(step: ManualStepEntity) {
+        dao.updateStep(step.copy(isEnabled = !step.isEnabled))
     }
 
-    suspend fun saveRule(rule: AutomationRuleEntity) {
-        dao.insertRule(rule)
+    suspend fun moveStep(stepId: Int, moveUp: Boolean) {
+        val ordered = dao.getAllStepsOnce().toMutableList()
+        val index = ordered.indexOfFirst { it.id == stepId }
+        if (index == -1) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in ordered.indices) return
+
+        val item = ordered.removeAt(index)
+        ordered.add(targetIndex, item)
+        val reindexed = ordered.mapIndexed { idx, step ->
+            step.copy(stepOrder = idx + 1)
+        }
+        dao.updateSteps(reindexed)
     }
 
-    suspend fun deleteRule(ruleId: Int) {
-        dao.deleteRuleById(ruleId)
+    suspend fun deleteStep(stepId: Int) {
+        dao.deleteStepById(stepId)
+        val remaining = dao.getAllStepsOnce().mapIndexed { idx, step ->
+            step.copy(stepOrder = idx + 1)
+        }
+        if (remaining.isNotEmpty()) {
+            dao.updateSteps(remaining)
+        }
+    }
+
+    suspend fun resetToDefaultSteps(targetAppName: String) {
+        dao.clearAllSteps()
+        dao.insertSteps(defaultManualSteps(targetAppName.ifBlank { "WIN379" }))
     }
 
     fun getInstalledLaunchableApps(): List<AppLaunchCandidate> {
@@ -121,19 +130,16 @@ class AutomationRepository(
         val normalized = queryName.trim().lowercase()
         if (normalized.isEmpty()) return null
 
-        // Common Hindi/English synonyms for Gallery & Clone Master
         val synonyms = when (normalized) {
             "गैलरी", "gallery" -> listOf("gallery", "photos", "album", "media")
             "clone master", "क्लोन मास्टर" -> listOf("clone master", "clonemaster", "parallel")
             else -> listOf(normalized)
         }
 
-        // 1. Exact label match
         apps.firstOrNull { app ->
             synonyms.any { syn -> app.appName.equals(syn, ignoreCase = true) }
         }?.let { return it }
 
-        // 2. Partial contains match
         apps.firstOrNull { app ->
             synonyms.any { syn ->
                 app.appName.contains(syn, ignoreCase = true) ||
@@ -145,65 +151,47 @@ class AutomationRepository(
     }
 
     companion object {
-        fun expectedRewardHint(day: Int): String = when (day) {
-            1 -> "₹3"
-            2 -> "₹3 - ₹7"
-            3 -> "₹3 - ₹10"
-            4 -> "₹7"
-            5 -> "₹7 - ₹15"
-            6 -> "₹7 - ₹25"
-            7 -> "₹115"
-            else -> "Daily Bonus"
-        }
-
-        fun defaultRules(): List<AutomationRuleEntity> = listOf(
-            AutomationRuleEntity(
-                name = "Dismiss First Deposit / Cashback Popup",
-                triggerKeywords = "First Deposit,100% Cashback,Deposit Amount,Reward Amount",
-                actionType = RuleActionType.DISMISS_POPUP,
-                targetNodeKeywords = "close,dismiss,×,✕,X",
-                fallbackX = 0.93f,
-                fallbackY = 0.12f,
-                waitSeconds = 0,
-                repeatClicks = 1,
-                isEnabled = true,
-                priority = 1
+        fun defaultManualSteps(targetAppName: String = "WIN379"): List<ManualStepEntity> = listOf(
+            ManualStepEntity(
+                stepOrder = 1,
+                title = "Tap + Button (Create Clone)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.833f,
+                yNorm = 0.870f,
+                delayBeforeMs = 400L
             ),
-            AutomationRuleEntity(
-                name = "Smart Ad Countdown & Multi-Skip",
-                triggerKeywords = "Reward in,seconds,TradingOcta,Google Play,Skip,Close Ad",
-                actionType = RuleActionType.SKIP_AD,
-                targetNodeKeywords = "Skip,>>,Close,×,✕,X,No thanks",
-                fallbackX = 0.91f,
-                fallbackY = 0.065f,
-                waitSeconds = 8,
-                repeatClicks = 3,
-                isEnabled = true,
-                priority = 2
+            ManualStepEntity(
+                stepOrder = 2,
+                title = "Tap Search Icon",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.820f,
+                yNorm = 0.080f,
+                delayBeforeMs = 450L
             ),
-            AutomationRuleEntity(
-                name = "Guest Sign In / Sign Up Flow",
-                triggerKeywords = "Sign In / Sign Up,Sign Up,Guest,Play as Guest,Quick Login",
-                actionType = RuleActionType.GUEST_SIGNUP,
-                targetNodeKeywords = "Sign In / Sign Up,Guest,Quick Login,Visitor",
-                fallbackX = 0.50f,
-                fallbackY = 0.328f,
-                waitSeconds = 1,
-                repeatClicks = 2,
-                isEnabled = true,
-                priority = 3
+            ManualStepEntity(
+                stepOrder = 3,
+                title = "Paste App Name to Clone",
+                actionType = ManualStepType.TAP_AND_TEXT,
+                xNorm = 0.450f,
+                yNorm = 0.080f,
+                inputText = targetAppName,
+                delayBeforeMs = 350L
             ),
-            AutomationRuleEntity(
-                name = "Claim 7 Day Gifts & Verify Balance",
-                triggerKeywords = "7 Day Gifts,DAY 1,DAY 7,Claim,Daily Bonus",
-                actionType = RuleActionType.CLAIM_BONUS,
-                targetNodeKeywords = "Claim,Collect,Receive",
-                fallbackX = 0.50f,
-                fallbackY = 0.755f,
-                waitSeconds = 2,
-                repeatClicks = 1,
-                isEnabled = true,
-                priority = 4
+            ManualStepEntity(
+                stepOrder = 4,
+                title = "Tap App Row to Clone",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.350f,
+                yNorm = 0.280f,
+                delayBeforeMs = 900L
+            ),
+            ManualStepEntity(
+                stepOrder = 5,
+                title = "Open Last Created Clone",
+                actionType = ManualStepType.OPEN_LAST_CLONE,
+                xNorm = 0.320f,
+                yNorm = 0.820f,
+                delayBeforeMs = 900L
             )
         )
     }

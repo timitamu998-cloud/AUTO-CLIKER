@@ -311,4 +311,34 @@ class ExampleUnitTest {
         assertFalse(AccessibilityNodeHelper.isOnGuestLoginScreen(homeNodes, 1080, 2400))
         assertNull(AccessibilityNodeHelper.findGuestButtonNode(homeNodes, 1080, 2400))
     }
+
+    @Test
+    fun findLastCreatedCloneCard_selectsHighestNewestClone_andIgnoresBannerAd() {
+        val nodes = listOf(
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 320, 340, 380)), // inside banner band
+            fakeNode(text = "6", bounds = ScreenBounds(60, 620, 120, 680)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 720, 340, 780)),
+            fakeNode(text = "7", bounds = ScreenBounds(60, 1180, 120, 1240)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 1280, 340, 1340)),
+            fakeNode(text = "8", bounds = ScreenBounds(60, 1820, 120, 1880)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 1920, 340, 1980))
+        )
+        val (lastNum, lastCard) = AccessibilityNodeHelper.findLastCreatedCloneCard(nodes, "WIN379", 1080, 2400)
+        assertEquals(8, lastNum)
+        assertNotNull(lastCard)
+        assertEquals(1950, lastCard?.bounds?.centerY())
+    }
+
+    @Test
+    fun findEditableNodeNearPoint_selectsClosestTextInputField() {
+        val nodes = listOf(
+            fakeNode(text = "Search", bounds = ScreenBounds(180, 140, 820, 230), editable = true),
+            fakeNode(text = "Phone Number", bounds = ScreenBounds(240, 740, 780, 820), editable = true)
+        )
+        val searchBox = AccessibilityNodeHelper.findEditableNodeNearPoint(nodes, 480f, 190f)
+        assertEquals("Search", searchBox?.text)
+
+        val phoneBox = AccessibilityNodeHelper.findEditableNodeNearPoint(nodes, 500f, 780f)
+        assertEquals("Phone Number", phoneBox?.text)
+    }
 }

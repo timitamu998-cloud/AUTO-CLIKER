@@ -18,23 +18,25 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.MainActivity
-import com.example.data.model.CalibrationTarget
 import com.example.data.model.EnginePhase
 import com.example.data.model.EngineRuntimeState
+import kotlin.math.roundToInt
 
 class FloatingOverlayManager(
     private val context: Context,
     private val onPlayPauseClicked: () -> Unit,
     private val onStopClicked: () -> Unit,
-    private val onCalibrationPointPicked: (CalibrationTarget, Float, Float) -> Unit,
-    private val onCalibrationCancelled: () -> Unit
+    private val onStepPointPicked: (stepId: Int, xNorm: Float, yNorm: Float) -> Unit,
+    private val onStepPickCancelled: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private val activeTapMarkers = mutableListOf<View>()
+
     private var controllerView: View? = null
     private var controllerParams: WindowManager.LayoutParams? = null
-    private var calibrationView: View? = null
+    private var pickerCrosshairView: View? = null
+    private var pickerControlsView: View? = null
 
     private var statusDotView: View? = null
     private var statusTextView: TextView? = null
@@ -126,12 +128,7 @@ class FloatingOverlayManager(
                 setColor(Color.parseColor("#FF243044"))
             }
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-            setOnClickListener {
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                context.startActivity(intent)
-            }
+            setOnClickListener { bringAppToForeground() }
         }
 
         root.addView(dot)
@@ -165,12 +162,16 @@ class FloatingOverlayManager(
     }
 
     fun updateController(state: EngineRuntimeState) {
-        val cloneLabel = if (state.notedCloneNumber > 0) "#${state.notedCloneNumber}" else "C${state.currentCloneIndex}/${state.totalClones}"
+        val stepTag = if (state.totalSteps > 0 && state.currentStepIndex > 0) {
+            "S${state.currentStepIndex}/${state.totalSteps}"
+        } else {
+            "C${state.currentRepeatCycle}/${state.totalRepeatCycles}"
+        }
         val label = when {
-            state.isPaused -> "Paused • $cloneLabel"
+            state.isPaused -> "Paused • $stepTag"
             state.isRunning && state.adCountdownRemainingSec > 0 ->
-                "Ad ${state.adCountdownRemainingSec}s • $cloneLabel"
-            state.isRunning -> "$cloneLabel • ${shortPhaseLabel(state.phase)}"
+                "Ad ${state.adCountdownRemainingSec}s • $stepTag"
+            state.isRunning -> "$stepTag • ${shortPhaseLabel(state.phase)}"
             else -> "TapFlow • Ready"
         }
         statusTextView?.text = label
@@ -201,9 +202,18 @@ class FloatingOverlayManager(
         controllerParams = null
     }
 
+    /**
+     * Shows a draggable crosshair reticle + compact Set/Cancel bar so the user can open ANY app,
+     * navigate to the exact popup or text box, drag the crosshair onto it, and tap Set Here.
+     */
     @SuppressLint("ClickableViewAccessibility")
-    fun showCalibrationOverlay(target: CalibrationTarget) {
-        hideCalibrationOverlay()
+    fun showStepTargetPickerOverlay(
+        stepId: Int,
+        stepTitle: String,
+        initialXNorm: Float,
+        initialYNorm: Float
+    ) {
+        hideStepTargetPickerOverlay()
 
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -211,92 +221,167 @@ class FloatingOverlayManager(
         val screenW = metrics.widthPixels.coerceAtLeast(1)
         val screenH = metrics.heightPixels.coerceAtLeast(1)
 
-        val container = FrameLayout(context).apply {
-            setBackgroundColor(Color.parseColor("#660B0F17"))
+        val reticleSizePx = dp(56)
+        val innerDotPx = dp(12)
+
+        val crosshairContainer = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        val outerRing = View(context).apply {
+            layoutParams = FrameLayout.LayoutParams(reticleSizePx, reticleSizePx, Gravity.CENTER)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#4400E5FF"))
+                setStroke(dp(3), Color.parseColor("#00E5FF"))
+            }
+        }
+        val centerDot = View(context).apply {
+            layoutParams = FrameLayout.LayoutParams(innerDotPx, innerDotPx, Gravity.CENTER)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#FFEB3B"))
+                setStroke(dp(2), Color.parseColor("#0B0F17"))
+            }
+        }
+        crosshairContainer.addView(outerRing)
+        crosshairContainer.addView(centerDot)
+
+        val reticleParams = WindowManager.LayoutParams(
+            reticleSizePx,
+            reticleSizePx,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (initialXNorm.coerceIn(0.02f, 0.98f) * screenW - reticleSizePx / 2f).roundToInt()
+            y = (initialYNorm.coerceIn(0.02f, 0.98f) * screenH - reticleSizePx / 2f).roundToInt()
         }
 
-        val banner = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(20), dp(14), dp(20), dp(14))
+        val barRoot = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F0131A26"))
-                cornerRadius = dp(18).toFloat()
+                setColor(Color.parseColor("#F5131A26"))
+                cornerRadius = dp(24).toFloat()
                 setStroke(dp(1), Color.parseColor("#00E5FF"))
             }
+            elevation = dp(10).toFloat()
         }
 
-        val title = TextView(context).apply {
-            text = "Tap exact spot for: ${target.label}"
-            setTextColor(Color.parseColor("#00E5FF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            gravity = Gravity.CENTER
-        }
-        val subtitle = TextView(context).apply {
-            text = "Tap anywhere on the screen below to save coordinates"
+        val infoLabel = TextView(context).apply {
             setTextColor(Color.parseColor("#F1F5F9"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
+            text = "${stepTitle.take(18)} • ${(initialXNorm * 100).roundToInt()}%, ${(initialYNorm * 100).roundToInt()}%"
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(10)
+            }
         }
-        val cancelBtn = TextView(context).apply {
-            text = "Cancel"
-            setTextColor(Color.parseColor("#FFB300"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(dp(16), dp(8), dp(16), dp(4))
+
+        fun currentNormalizedPoint(): Pair<Float, Float> {
+            val loc = IntArray(2)
+            crosshairContainer.getLocationOnScreen(loc)
+            val cx = loc[0] + reticleSizePx / 2f
+            val cy = loc[1] + reticleSizePx / 2f
+            val xNorm = (cx / screenW.toFloat()).coerceIn(0.02f, 0.98f)
+            val yNorm = (cy / screenH.toFloat()).coerceIn(0.02f, 0.98f)
+            return xNorm to yNorm
+        }
+
+        val saveBtn = TextView(context).apply {
+            text = "✓ Set"
+            setTextColor(Color.parseColor("#002026"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#00E5FF"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(6)
+            }
             setOnClickListener {
-                hideCalibrationOverlay()
-                onCalibrationCancelled()
+                val (xNorm, yNorm) = currentNormalizedPoint()
+                hideStepTargetPickerOverlay()
+                onStepPointPicked(stepId, xNorm, yNorm)
+                bringAppToForeground()
             }
         }
 
-        banner.addView(title)
-        banner.addView(subtitle)
-        banner.addView(cancelBtn)
-
-        val bannerParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply {
-            topMargin = dp(48)
-        }
-        container.addView(banner, bannerParams)
-
-        container.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP) {
-                val xNorm = (event.rawX / screenW.toFloat()).coerceIn(0.02f, 0.98f)
-                val yNorm = (event.rawY / screenH.toFloat()).coerceIn(0.02f, 0.98f)
-                hideCalibrationOverlay()
-                onCalibrationPointPicked(target, xNorm, yNorm)
-                true
-            } else {
-                true
+        val cancelBtn = TextView(context).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#FFDADE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.parseColor("#66FF5C72"))
+            }
+            setOnClickListener {
+                hideStepTargetPickerOverlay()
+                onStepPickCancelled()
+                bringAppToForeground()
             }
         }
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+        barRoot.addView(infoLabel)
+        barRoot.addView(saveBtn)
+        barRoot.addView(cancelBtn)
+
+        val barParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(44)
+        }
+
+        attachDragListener(crosshairContainer, reticleParams) {
+            val (xNorm, yNorm) = currentNormalizedPoint()
+            infoLabel.text = "${stepTitle.take(18)} • ${(xNorm * 100).roundToInt()}%, ${(yNorm * 100).roundToInt()}%"
+        }
+        attachDragListener(barRoot, barParams)
 
         try {
-            windowManager.addView(container, params)
-            calibrationView = container
+            windowManager.addView(crosshairContainer, reticleParams)
+            windowManager.addView(barRoot, barParams)
+            pickerCrosshairView = crosshairContainer
+            pickerControlsView = barRoot
         } catch (_: Exception) {
+            hideStepTargetPickerOverlay()
         }
     }
 
-    fun hideCalibrationOverlay() {
-        calibrationView?.let { view ->
+    fun hideStepTargetPickerOverlay() {
+        pickerCrosshairView?.let { view ->
             try {
                 windowManager.removeView(view)
             } catch (_: Exception) {
             }
         }
-        calibrationView = null
+        pickerControlsView?.let { view ->
+            try {
+                windowManager.removeView(view)
+            } catch (_: Exception) {
+            }
+        }
+        pickerCrosshairView = null
+        pickerControlsView = null
     }
 
     fun showTapMarker(screenX: Float, screenY: Float) {
@@ -402,8 +487,22 @@ class FloatingOverlayManager(
         }
     }
 
+    private fun bringAppToForeground() {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachDragListener(targetView: View, params: WindowManager.LayoutParams) {
+    private fun attachDragListener(
+        targetView: View,
+        params: WindowManager.LayoutParams,
+        onMoved: (() -> Unit)? = null
+    ) {
         var initialX = 0
         var initialY = 0
         var initialTouchX = 0f
@@ -423,12 +522,13 @@ class FloatingOverlayManager(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
-                    if (kotlin.math.abs(dx) > 10 || kotlin.math.abs(dy) > 10) {
+                    if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) {
                         moved = true
                         params.x = initialX + dx
                         params.y = initialY + dy
                         try {
                             windowManager.updateViewLayout(targetView, params)
+                            onMoved?.invoke()
                         } catch (_: Exception) {
                         }
                     }
@@ -444,15 +544,11 @@ class FloatingOverlayManager(
         EnginePhase.IDLE -> "Idle"
         EnginePhase.LAUNCHING_APP -> "Opening"
         EnginePhase.CLONING_SETUP -> "Cloning"
-        EnginePhase.OPENING_CLONE -> "Open Clone"
-        EnginePhase.DISMISSING_POPUP -> "Close X"
-        EnginePhase.GUEST_SIGNUP -> "Guest Sign"
+        EnginePhase.OPENING_CLONE -> "Last Clone"
+        EnginePhase.EXECUTING_STEP -> "Step Run"
         EnginePhase.WATCHING_AD -> "Ad Wait"
         EnginePhase.SKIPPING_AD -> "Skip Ad"
-        EnginePhase.CLAIMING_BONUS -> "Claim"
-        EnginePhase.REFRESHING_BALANCE -> "Refresh ₹"
-        EnginePhase.VERIFYING_BONUS -> "Verify"
-        EnginePhase.EXITING_APP -> "Exit App"
+        EnginePhase.EXITING_APP -> "Exit"
         EnginePhase.PAUSED -> "Paused"
         EnginePhase.COMPLETED -> "Done"
         EnginePhase.ERROR -> "Error"

@@ -9,36 +9,33 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TapFlowDao {
-    @Query("SELECT * FROM clone_bonus_records ORDER BY dayNumber ASC, cloneIndex ASC")
-    fun observeAllBonusRecords(): Flow<List<CloneBonusRecord>>
+    @Query("SELECT * FROM manual_workflow_steps ORDER BY stepOrder ASC, id ASC")
+    fun observeAllSteps(): Flow<List<ManualStepEntity>>
 
-    @Query("SELECT * FROM clone_bonus_records WHERE dayNumber = :day AND cloneIndex = :cloneIndex LIMIT 1")
-    suspend fun getBonusRecord(day: Int, cloneIndex: Int): CloneBonusRecord?
+    @Query("SELECT * FROM manual_workflow_steps ORDER BY stepOrder ASC, id ASC")
+    suspend fun getAllStepsOnce(): List<ManualStepEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertBonusRecord(record: CloneBonusRecord)
+    @Query("SELECT * FROM manual_workflow_steps WHERE isEnabled = 1 ORDER BY stepOrder ASC, id ASC")
+    suspend fun getEnabledStepsOnce(): List<ManualStepEntity>
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertBonusRecords(records: List<CloneBonusRecord>)
-
-    @Query("DELETE FROM clone_bonus_records")
-    suspend fun clearAllBonusRecords()
-
-    @Query("SELECT * FROM automation_rules ORDER BY priority ASC, id ASC")
-    fun observeAllRules(): Flow<List<AutomationRuleEntity>>
-
-    @Query("SELECT * FROM automation_rules WHERE isEnabled = 1 ORDER BY priority ASC, id ASC")
-    suspend fun getEnabledRulesOnce(): List<AutomationRuleEntity>
+    @Query("SELECT * FROM manual_workflow_steps WHERE id = :stepId LIMIT 1")
+    suspend fun getStepById(stepId: Int): ManualStepEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertRule(rule: AutomationRuleEntity)
+    suspend fun insertStep(step: ManualStepEntity): Long
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertRules(rules: List<AutomationRuleEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSteps(steps: List<ManualStepEntity>)
 
     @Update
-    suspend fun updateRule(rule: AutomationRuleEntity)
+    suspend fun updateStep(step: ManualStepEntity)
 
-    @Query("DELETE FROM automation_rules WHERE id = :ruleId")
-    suspend fun deleteRuleById(ruleId: Int)
+    @Update
+    suspend fun updateSteps(steps: List<ManualStepEntity>)
+
+    @Query("DELETE FROM manual_workflow_steps WHERE id = :stepId")
+    suspend fun deleteStepById(stepId: Int)
+
+    @Query("DELETE FROM manual_workflow_steps")
+    suspend fun clearAllSteps()
 }

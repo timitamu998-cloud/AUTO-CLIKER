@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [CloneBonusRecord::class, AutomationRuleEntity::class],
-    version = 1,
+    entities = [ManualStepEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class TapFlowDatabase : RoomDatabase() {
@@ -23,7 +23,9 @@ abstract class TapFlowDatabase : RoomDatabase() {
                     context.applicationContext,
                     TapFlowDatabase::class.java,
                     "tapflow_database"
-                ).build()
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

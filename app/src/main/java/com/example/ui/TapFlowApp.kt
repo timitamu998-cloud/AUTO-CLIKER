@@ -7,13 +7,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoFixHigh
-import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,15 +36,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.ManualStepsScreen
 import com.example.ui.screens.SetupScreen
-import com.example.ui.screens.SevenDayTrackerScreen
-import com.example.ui.screens.SmartRulesScreen
 
 object TapFlowRoutes {
     const val DASHBOARD = "dashboard"
+    const val STEPS = "steps"
     const val SETUP = "setup"
-    const val TRACKER = "tracker"
-    const val RULES = "rules"
 }
 
 private data class NavItem(
@@ -66,25 +62,18 @@ private val navItems = listOf(
         testTag = "nav_dashboard"
     ),
     NavItem(
+        route = TapFlowRoutes.STEPS,
+        label = "Steps",
+        selectedIcon = Icons.Rounded.TouchApp,
+        unselectedIcon = Icons.Outlined.TouchApp,
+        testTag = "nav_steps"
+    ),
+    NavItem(
         route = TapFlowRoutes.SETUP,
         label = "Setup",
         selectedIcon = Icons.Rounded.Tune,
         unselectedIcon = Icons.Outlined.Tune,
         testTag = "nav_setup"
-    ),
-    NavItem(
-        route = TapFlowRoutes.TRACKER,
-        label = "7-Day Log",
-        selectedIcon = Icons.Rounded.CardGiftcard,
-        unselectedIcon = Icons.Outlined.CardGiftcard,
-        testTag = "nav_tracker"
-    ),
-    NavItem(
-        route = TapFlowRoutes.RULES,
-        label = "Rules",
-        selectedIcon = Icons.Rounded.AutoFixHigh,
-        unselectedIcon = Icons.Outlined.AutoFixHigh,
-        testTag = "nav_rules"
     )
 )
 
@@ -94,13 +83,22 @@ fun TapFlowApp(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val runtimeState by viewModel.runtimeState.collectAsStateWithLifecycle()
     val isAccessibilityEnabled by viewModel.isAccessibilityEnabledInSettings.collectAsStateWithLifecycle()
-    val bonusRecords by viewModel.bonusRecords.collectAsStateWithLifecycle()
-    val rules by viewModel.rules.collectAsStateWithLifecycle()
+    val manualSteps by viewModel.manualSteps.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -115,15 +113,7 @@ fun TapFlowApp(viewModel: MainViewModel) {
                         val selected = currentDestination?.hierarchy?.any { it.route == item.route } == true
                         NavigationBarItem(
                             selected = selected,
-                            onClick = {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(item.route) },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -149,15 +139,7 @@ fun TapFlowApp(viewModel: MainViewModel) {
                         val selected = currentDestination?.hierarchy?.any { it.route == item.route } == true
                         NavigationRailItem(
                             selected = selected,
-                            onClick = {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(item.route) },
                             icon = {
                                 Icon(
                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -184,24 +166,30 @@ fun TapFlowApp(viewModel: MainViewModel) {
                             settings = settings,
                             runtimeState = runtimeState,
                             isAccessibilityEnabledInSystem = isAccessibilityEnabled,
-                            bonusRecords = bonusRecords,
+                            manualSteps = manualSteps,
                             onEnableAccessibility = viewModel::openAccessibilitySettings,
                             onStartAutomation = viewModel::startAutomation,
                             onPauseOrResume = viewModel::pauseOrResumeAutomation,
                             onStopAutomation = viewModel::stopAutomation,
                             onTestLaunchApp = viewModel::testOpenLaunchApp,
-                            onCloneCountChange = viewModel::setCloneCount,
                             onRepeatCountChange = viewModel::setRepeatCount,
+                            onToggleContinuousLoop = viewModel::toggleContinuousLoop,
                             onClearLogs = viewModel::clearLogs,
-                            onNavigateToSetup = {
-                                navController.navigate(TapFlowRoutes.SETUP) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
+                            onNavigateToSteps = { navigateToTab(TapFlowRoutes.STEPS) },
+                            onNavigateToSetup = { navigateToTab(TapFlowRoutes.SETUP) }
+                        )
+                    }
+                    composable(TapFlowRoutes.STEPS) {
+                        ManualStepsScreen(
+                            steps = manualSteps,
+                            isServiceConnected = runtimeState.isServiceConnected || isAccessibilityEnabled,
+                            onAddStep = viewModel::addManualStep,
+                            onUpdateStep = viewModel::updateManualStep,
+                            onToggleStep = viewModel::toggleManualStep,
+                            onMoveStep = viewModel::moveManualStep,
+                            onDeleteStep = viewModel::deleteManualStep,
+                            onPickLocationOnScreen = viewModel::startPickLocationForStep,
+                            onResetDefaults = viewModel::resetDefaultManualSteps
                         )
                     }
                     composable(TapFlowRoutes.SETUP) {
@@ -214,44 +202,16 @@ fun TapFlowApp(viewModel: MainViewModel) {
                             onLaunchAppNameChange = viewModel::updateLaunchAppName,
                             onSelectLaunchApp = viewModel::selectLaunchApp,
                             onTestLaunchApp = viewModel::testOpenLaunchApp,
-                            onToggleCustomCloneTarget = viewModel::toggleCustomCloneTarget,
                             onTargetCloneAppNameChange = viewModel::updateTargetCloneAppName,
                             onSelectTargetCloneApp = viewModel::selectTargetCloneApp,
-                            onCloneCountChange = viewModel::setCloneCount,
                             onRepeatCountChange = viewModel::setRepeatCount,
-                            onToggleContinuousCloneLoop = viewModel::toggleContinuousCloneLoop,
-                            onToggleOneTimeCloneSetup = viewModel::toggleOneTimeCloneSetup,
-                            onSetClonesAlreadyCreated = viewModel::setClonesAlreadyCreated,
-                            onToggleDismissPopups = viewModel::toggleDismissPopups,
-                            onToggleGuestSignUp = viewModel::toggleGuestSignUp,
+                            onToggleContinuousLoop = viewModel::toggleContinuousLoop,
                             onToggleSmartAdSkip = viewModel::toggleSmartAdSkip,
-                            onToggleDailyBonusClaim = viewModel::toggleDailyBonusClaim,
-                            onToggleAutoRefreshBalance = viewModel::toggleAutoRefreshBalance,
-                            onToggleAutoExitAfterClaim = viewModel::toggleAutoExitAfterClaim,
                             onToggleFloatingController = viewModel::toggleFloatingController,
                             onToggleTapIndicator = viewModel::toggleTapIndicator,
                             onAdWaitSecondsChange = viewModel::updateAdWaitSeconds,
                             onMaxAdSkipClicksChange = viewModel::updateMaxAdSkipClicks,
-                            onStepDelayChange = viewModel::updateStepDelayMs,
-                            onPopupKeywordsChange = viewModel::updatePopupKeywords,
-                            onCalibrateTarget = viewModel::startCalibration
-                        )
-                    }
-                    composable(TapFlowRoutes.TRACKER) {
-                        SevenDayTrackerScreen(
-                            settings = settings,
-                            bonusRecords = bonusRecords,
-                            onSelectActiveDay = viewModel::setActiveDay,
-                            onToggleManualVerification = viewModel::markBonusStatus,
-                            onResetTracker = viewModel::resetSevenDayLog
-                        )
-                    }
-                    composable(TapFlowRoutes.RULES) {
-                        SmartRulesScreen(
-                            rules = rules,
-                            onToggleRule = viewModel::toggleRule,
-                            onAddRule = viewModel::addCustomRule,
-                            onDeleteRule = viewModel::deleteRule
+                            onStepDelayChange = viewModel::updateStepDelayMs
                         )
                     }
                 }

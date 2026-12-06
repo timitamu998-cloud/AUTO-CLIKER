@@ -1,26 +1,8 @@
 <resources>
     <string name="app_name">TapFlow</string>
-    <string name="accessibility_service_label">TapFlow Intelligent Auto Clicker</string>
-    <string name="accessibility_service_description">Automates app launching, one-time cloning in Clone Master, unwanted popup dismissal, guest sign-up, multi-step ad skipping, and 7-day daily bonus claiming with reward verification.</string>
+    <string name="accessibility_service_label">TapFlow Manual &amp; Smart Auto Clicker</string>
+    <string name="accessibility_service_description">Executes your step-by-step manual click locations, text paste steps, last-created clone opener, live tap location markers, and automatic ad analyzing &amp; skipping.</string>
     <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_steps">Steps</string>
     <string name="nav_config">Setup</string>
-    <string name="nav_tracker">7-Day Log</string>
-    <string name="nav_rules">Smart Rules</string>
-    <string name="status_service_active">Engine Ready</string>
-    <string name="status_service_inactive">Enable Accessibility</string>
-    <string name="action_enable_accessibility">Enable Accessibility Service</string>
-    <string name="action_start_automation">Start Automation</string>
-    <string name="action_stop_automation">Stop Automation</string>
-    <string name="action_pause_automation">Pause</string>
-    <string name="action_resume_automation">Resume</string>
-    <string name="action_pick_app">Pick App</string>
-    <string name="action_launch_test">Test Open</string>
-    <string name="action_reset_clones">Reset Clone State</string>
-    <string name="action_mark_clones_done">Mark Clones Ready</string>
-    <string name="label_launch_app_name">App to Open (Home Label)</string>
-    <string name="label_target_clone_name">App to Clone &amp; Automate</string>
-    <string name="label_clone_count">Parallel Clones</string>
-    <string name="label_current_day">Active Bonus Day</string>
-    <string name="hint_launch_app">e.g. Clone Master or Gallery</string>
-    <string name="hint_target_app">e.g. WIN379</string>
 </resources>

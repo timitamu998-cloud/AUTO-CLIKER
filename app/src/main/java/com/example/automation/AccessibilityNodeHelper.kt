@@ -2,6 +2,9 @@ package com.example.automation
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
@@ -446,6 +449,55 @@ object AccessibilityNodeHelper {
         return cloneCards.lastOrNull() ?: badgeNode
     }
 
+    /**
+     * Finds the last (newest / highest-numbered) created clone card on Clone Master's dashboard,
+     * ignoring the top banner ad band and falling back to left-column numbered badges if label varies.
+     */
+    fun findLastCreatedCloneCard(
+        nodes: List<NodeSnapshot>,
+        targetAppName: String,
+        screenWidth: Int,
+        screenHeight: Int
+    ): Pair<Int, NodeSnapshot?> {
+        val highest = extractHighestCloneNumber(nodes, targetAppName, screenWidth, screenHeight)
+        if (highest > 0) {
+            val matched = findCloneCardByNumber(nodes, targetAppName, highest, screenWidth, screenHeight)
+            if (matched != null) return highest to matched
+        }
+
+        val minContentY = screenHeight * CLONE_MASTER_CONTENT_TOP_RATIO
+        val maxContentY = screenHeight * 0.94f
+        val cleanName = targetAppName.trim()
+
+        val namedCards = if (cleanName.isNotEmpty()) {
+            nodes.filter {
+                it.combinedLabel.contains(cleanName, ignoreCase = true) &&
+                    !it.isEditable &&
+                    !isCloneMasterBannerAdNode(it, screenHeight) &&
+                    it.bounds.centerY() > minContentY &&
+                    it.bounds.centerY() < maxContentY &&
+                    it.bounds.centerX() < screenWidth * 0.75f
+            }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        } else emptyList()
+
+        if (namedCards.isNotEmpty()) {
+            return namedCards.size to namedCards.last()
+        }
+
+        // Generic fallback: highest numbered badge row in left column
+        val badges = nodes.mapNotNull { node ->
+            val t = node.text.trim()
+            val cy = node.bounds.centerY().toFloat()
+            val inLeftCol = node.bounds.centerX() < screenWidth * 0.25f &&
+                cy > minContentY &&
+                cy < maxContentY
+            val num = if (inLeftCol && pureNumberRegex.matches(t)) t.toIntOrNull() else null
+            if (num != null) num to node else null
+        }
+        val maxBadge = badges.maxByOrNull { it.first }
+        return if (maxBadge != null) maxBadge.first to maxBadge.second else 0 to null
+    }
+
     fun isOnTargetAppHomeScreen(nodes: List<NodeSnapshot>): Boolean {
         return screenContainsAnyKeyword(
             nodes,
@@ -567,7 +619,11 @@ object AccessibilityNodeHelper {
         return null
     }
 
-    fun extractAdCountdownSeconds(nodes: List<NodeSnapshot>, screenHeight: Int = 2400): Int? {
+    fun extractAdCountdownSeconds(
+        nodes: List<NodeSnapshot>,
+        screenHeight: Int = 2400,
+        screenWidth: Int = 1080
+    ): Int? {
         for (node in nodes) {
             val label = node.combinedLabel
             if (label.isBlank()) continue
@@ -578,8 +634,12 @@ object AccessibilityNodeHelper {
                     return secs
                 }
             }
-            // Also detect standalone top-corner countdown numbers like "7" or "5" during ads
-            if (node.bounds.centerY() < screenHeight * 0.14f && pureNumberRegex.matches(label)) {
+            // Also detect standalone top-corner countdown numbers like "7" or "5" during ads (below status bar)
+            val cy = node.bounds.centerY().toFloat()
+            val cx = node.bounds.centerX().toFloat()
+            val inTopCorner = cy in (screenHeight * 0.038f)..(screenHeight * 0.145f) &&
+                (cx < screenWidth * 0.24f || cx > screenWidth * 0.76f)
+            if (inTopCorner && pureNumberRegex.matches(label)) {
                 val secs = label.toIntOrNull()
                 if (secs != null && secs in 1..45) {
                     return secs
@@ -607,6 +667,7 @@ object AccessibilityNodeHelper {
 
         val lowerPkg = activePackage.lowercase()
         if (lowerPkg.contains("ads") ||
+            lowerPkg.contains("admob") ||
             lowerPkg.contains("applovin") ||
             lowerPkg.contains("unity3d") ||
             lowerPkg.contains("bytedance") ||
@@ -618,15 +679,17 @@ object AccessibilityNodeHelper {
             lowerPkg.contains("inmobi") ||
             lowerPkg.contains("startapp") ||
             lowerPkg.contains("fyber") ||
-            lowerPkg.contains("chartboost")
+            lowerPkg.contains("chartboost") ||
+            lowerPkg.contains("facebook.ads")
         ) {
             return true
         }
 
-        if (extractAdCountdownSeconds(nodes, screenHeight) != null) return true
+        if (extractAdCountdownSeconds(nodes, screenHeight, screenWidth) != null) return true
 
         val explicitAdSignals = listOf(
             "Reward in",
+            "Reward granted",
             "Skip Ad",
             "Skip video",
             "Close Ad",
@@ -813,6 +876,29 @@ object AccessibilityNodeHelper {
         }
     }
 
+    fun findEditableNodeNearPoint(
+        nodes: List<NodeSnapshot>,
+        targetX: Float,
+        targetY: Float,
+        maxDistancePx: Float = 520f
+    ): NodeSnapshot? {
+        val editables = nodes.filter { it.isEditable && it.isEnabled }
+        if (editables.isEmpty()) return null
+
+        val insideBounds = editables.firstOrNull {
+            targetX >= it.bounds.left && targetX <= it.bounds.right &&
+                targetY >= it.bounds.top && targetY <= it.bounds.bottom
+        }
+        if (insideBounds != null) return insideBounds
+
+        val nearest = editables.minByOrNull {
+            abs(it.bounds.centerX() - targetX) + abs(it.bounds.centerY() - targetY)
+        } ?: return null
+
+        val dist = abs(nearest.bounds.centerX() - targetX) + abs(nearest.bounds.centerY() - targetY)
+        return if (dist <= maxDistancePx) nearest else editables.firstOrNull()
+    }
+
     fun setNodeText(node: NodeSnapshot, value: String): Boolean {
         val raw = node.rawNode ?: return false
         raw.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -820,5 +906,39 @@ object AccessibilityNodeHelper {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
         }
         return raw.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun inputOrPasteText(
+        service: AccessibilityService,
+        nodes: List<NodeSnapshot>,
+        targetX: Float,
+        targetY: Float,
+        value: String
+    ): Boolean {
+        if (value.isEmpty()) return true
+        val targetNode = findEditableNodeNearPoint(nodes, targetX, targetY)
+        if (targetNode != null && setNodeText(targetNode, value)) {
+            return true
+        }
+
+        // Clipboard paste fallback (works in WebViews & custom EditTexts where ACTION_SET_TEXT is ignored)
+        try {
+            val clipboard = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("tapflow_text", value))
+        } catch (_: Exception) {
+        }
+
+        val focusNode = targetNode?.rawNode ?: service.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focusNode != null) {
+            focusNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (focusNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                return true
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+            }
+            return focusNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }
+        return false
     }
 }

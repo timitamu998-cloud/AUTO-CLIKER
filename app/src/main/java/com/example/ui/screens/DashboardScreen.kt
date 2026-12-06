@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,19 +27,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AdsClick
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Launch
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,7 +59,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -67,36 +66,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.local.BonusClaimStatus
-import com.example.data.local.CloneBonusRecord
+import com.example.data.local.ManualStepEntity
+import com.example.data.local.ManualStepType
 import com.example.data.model.AutomationSettings
-import com.example.data.model.EnginePhase
 import com.example.data.model.EngineRuntimeState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun DashboardScreen(
     settings: AutomationSettings,
     runtimeState: EngineRuntimeState,
     isAccessibilityEnabledInSystem: Boolean,
-    bonusRecords: List<CloneBonusRecord>,
+    manualSteps: List<ManualStepEntity>,
     onEnableAccessibility: () -> Unit,
     onStartAutomation: () -> Unit,
     onPauseOrResume: () -> Unit,
     onStopAutomation: () -> Unit,
     onTestLaunchApp: () -> Unit,
-    onCloneCountChange: (Int) -> Unit,
     onRepeatCountChange: (Int) -> Unit,
+    onToggleContinuousLoop: (Boolean) -> Unit,
     onClearLogs: () -> Unit,
+    onNavigateToSteps: () -> Unit,
     onNavigateToSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val engineReady = runtimeState.isServiceConnected || isAccessibilityEnabledInSystem
-    val verifiedTodayCount = bonusRecords.count {
-        it.dayNumber == settings.activeDay && it.status == BonusClaimStatus.CLAIMED_VERIFIED
-    }
+    val enabledSteps = manualSteps.filter { it.isEnabled }
 
     LazyColumn(
         modifier = modifier
@@ -105,13 +103,12 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Hero Automation Status Card
         item {
             HeroControlCard(
                 settings = settings,
                 runtimeState = runtimeState,
                 engineReady = engineReady,
-                verifiedTodayCount = verifiedTodayCount,
+                enabledStepCount = enabledSteps.size,
                 onEnableAccessibility = onEnableAccessibility,
                 onStartAutomation = onStartAutomation,
                 onPauseOrResume = onPauseOrResume,
@@ -120,32 +117,32 @@ fun DashboardScreen(
             )
         }
 
-        // Quick Active Targets Summary
         item {
             ActiveTargetSummaryRow(
                 settings = settings,
-                onNavigateToSetup = onNavigateToSetup
+                enabledStepCount = enabledSteps.size,
+                onNavigateToSetup = onNavigateToSetup,
+                onNavigateToSteps = onNavigateToSteps
             )
         }
 
-        // Direct Clones & Repeat Count Control Card
         item {
-            CloneRepeatQuickCard(
+            RepeatLoopQuickCard(
                 settings = settings,
-                onCloneCountChange = onCloneCountChange,
-                onRepeatCountChange = onRepeatCountChange
+                onRepeatCountChange = onRepeatCountChange,
+                onToggleContinuousLoop = onToggleContinuousLoop
             )
         }
 
-        // Intelligent Pipeline Steps
         item {
-            WorkflowPipelineCard(
+            WorkflowPreviewCard(
                 settings = settings,
-                runtimeState = runtimeState
+                runtimeState = runtimeState,
+                enabledSteps = enabledSteps,
+                onNavigateToSteps = onNavigateToSteps
             )
         }
 
-        // Live Diagnostic Logs
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -177,10 +174,7 @@ fun DashboardScreen(
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -200,7 +194,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Enable Accessibility Service and tap Start Automation or use the floating pill over any app.",
+                            text = "Set your click spots in the Steps tab and tap Start Auto Run or the floating pill.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -251,7 +245,7 @@ private fun HeroControlCard(
     settings: AutomationSettings,
     runtimeState: EngineRuntimeState,
     engineReady: Boolean,
-    verifiedTodayCount: Int,
+    enabledStepCount: Int,
     onEnableAccessibility: () -> Unit,
     onStartAutomation: () -> Unit,
     onPauseOrResume: () -> Unit,
@@ -331,7 +325,7 @@ private fun HeroControlCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = when {
-                                    runtimeState.isRunning -> "Running • Clone ${runtimeState.currentCloneIndex}/${runtimeState.totalClones}"
+                                    runtimeState.isRunning -> "Step ${runtimeState.currentStepIndex}/${runtimeState.totalSteps}"
                                     engineReady -> "Accessibility Active"
                                     else -> "Permission Needed"
                                 },
@@ -350,7 +344,7 @@ private fun HeroControlCard(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)
                     ) {
                         Text(
-                            text = "Day ${settings.activeDay}/7 • $verifiedTodayCount/${settings.cloneCount} Verified",
+                            text = "$enabledStepCount Steps • ${if (settings.smartAdSkipEnabled) "Ad Guard ON" else "Ad Guard OFF"}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -364,7 +358,7 @@ private fun HeroControlCard(
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = "Intelligent Auto Clicker",
+                        text = "Manual Auto Clicker",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -389,7 +383,7 @@ private fun HeroControlCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Compulsory Ad Timer: waiting ${runtimeState.adCountdownRemainingSec}s before auto-skip",
+                            text = "Ad Analyzer: waiting ${runtimeState.adCountdownRemainingSec}s before auto-skip",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(12.dp)
@@ -480,7 +474,9 @@ private fun HeroControlCard(
 @Composable
 private fun ActiveTargetSummaryRow(
     settings: AutomationSettings,
-    onNavigateToSetup: () -> Unit
+    enabledStepCount: Int,
+    onNavigateToSetup: () -> Unit,
+    onNavigateToSteps: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -490,58 +486,58 @@ private fun ActiveTargetSummaryRow(
             onClick = onNavigateToSetup,
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
             modifier = Modifier
                 .weight(1f)
                 .testTag("summary_launch_app_card")
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = "OPEN APP",
+                    text = "LAUNCH APP",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (settings.customLaunchAppEnabled) settings.launchAppName else "Clone Master",
+                    text = if (settings.customLaunchAppEnabled) settings.launchAppName else "Current Screen",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (settings.customLaunchAppEnabled) "Custom toggle ON" else "Default",
+                    text = "Last clone: ${settings.targetCloneAppName}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
         Surface(
-            onClick = onNavigateToSetup,
+            onClick = onNavigateToSteps,
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
             modifier = Modifier
                 .weight(1f)
-                .testTag("summary_clone_target_card")
+                .testTag("summary_manual_steps_card")
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = "CLONE TARGET",
+                    text = "MANUAL STEPS",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${settings.targetCloneAppName} ×${settings.cloneCount * settings.repeatCount}",
+                    text = "$enabledStepCount Active Steps",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${settings.cloneCount} clones × ${settings.repeatCount} repeat",
+                    text = "Tap to pick spots & text",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -553,10 +549,10 @@ private fun ActiveTargetSummaryRow(
 }
 
 @Composable
-private fun CloneRepeatQuickCard(
+private fun RepeatLoopQuickCard(
     settings: AutomationSettings,
-    onCloneCountChange: (Int) -> Unit,
-    onRepeatCountChange: (Int) -> Unit
+    onRepeatCountChange: (Int) -> Unit,
+    onToggleContinuousLoop: (Boolean) -> Unit
 ) {
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -572,45 +568,57 @@ private fun CloneRepeatQuickCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Clones & Repeat Setup",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (settings.continuousCloneLoop) {
-                            "∞ Loop"
-                        } else {
-                            "Total: ${settings.cloneCount * settings.repeatCount}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        text = "Workflow Repeat Cycles",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    Text(
+                        text = if (settings.continuousLoop) "Runs continuously until Stop" else "Repeats step sequence ${settings.repeatCount}×",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = { onRepeatCountChange(settings.repeatCount - 1) },
+                        enabled = settings.repeatCount > 1 && !settings.continuousLoop,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Text("-", fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = if (settings.continuousLoop) "∞" else "${settings.repeatCount}×",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    FilledTonalButton(
+                        onClick = { onRepeatCountChange(settings.repeatCount + 1) },
+                        enabled = settings.repeatCount < 100 && !settings.continuousLoop,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Text("+", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                QuickNumberStepper(
-                    label = "Clones",
-                    value = settings.cloneCount,
-                    onDecrement = { onCloneCountChange(settings.cloneCount - 1) },
-                    onIncrement = { onCloneCountChange(settings.cloneCount + 1) },
-                    modifier = Modifier.weight(1f)
-                )
-                QuickNumberStepper(
-                    label = "Repeat",
-                    value = settings.repeatCount,
-                    onDecrement = { onRepeatCountChange(settings.repeatCount - 1) },
-                    onIncrement = { onRepeatCountChange(settings.repeatCount + 1) },
-                    modifier = Modifier.weight(1f)
+                Text("Continuous Infinite Loop", style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = settings.continuousLoop,
+                    onCheckedChange = onToggleContinuousLoop,
+                    modifier = Modifier.testTag("toggle_continuous_loop_dashboard")
                 )
             }
         }
@@ -618,61 +626,11 @@ private fun CloneRepeatQuickCard(
 }
 
 @Composable
-private fun QuickNumberStepper(
-    label: String,
-    value: Int,
-    onDecrement: () -> Unit,
-    onIncrement: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "$value",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(
-                    onClick = onDecrement,
-                    enabled = value > 1,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Text("-", fontWeight = FontWeight.Bold)
-                }
-                FilledTonalButton(
-                    onClick = onIncrement,
-                    enabled = value < 100,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Text("+", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WorkflowPipelineCard(
+private fun WorkflowPreviewCard(
     settings: AutomationSettings,
-    runtimeState: EngineRuntimeState
+    runtimeState: EngineRuntimeState,
+    enabledSteps: List<ManualStepEntity>,
+    onNavigateToSteps: () -> Unit
 ) {
     Card(
         shape = MaterialTheme.shapes.medium,
@@ -683,102 +641,109 @@ private fun WorkflowPipelineCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "Intelligent Flow Sequence",
-                style = MaterialTheme.typography.titleMedium
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Active Step Sequence",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedButton(
+                    onClick = onNavigateToSteps,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Edit Steps")
+                }
+            }
 
-            PipelineStepRow(
-                icon = Icons.Rounded.Launch,
-                title = "1. Open '${settings.launchAppName}' & Tap +",
-                subtitle = "Immediately taps + → searches '${settings.targetCloneAppName}' → notes clone #",
-                enabled = true,
-                active = runtimeState.phase == EnginePhase.LAUNCHING_APP || runtimeState.phase == EnginePhase.CLONING_SETUP
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.AdsClick,
-                title = "2. Open Clone & Analyze/Skip Ads",
-                subtitle = "Opens noted clone # & skips launch/reward ads (${settings.maxAdSkipClicks}× clicks)",
-                enabled = settings.smartAdSkipEnabled,
-                active = runtimeState.phase == EnginePhase.OPENING_CLONE || runtimeState.phase == EnginePhase.WATCHING_AD || runtimeState.phase == EnginePhase.SKIPPING_AD
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.PersonAdd,
-                title = "3. Guest Sign-Up & Dismiss Cashback (X)",
-                subtitle = "Speedy Guest sign-in → closes 100% Cashback popup via X",
-                enabled = settings.guestSignUpEnabled || settings.dismissPopupsEnabled,
-                active = runtimeState.phase == EnginePhase.GUEST_SIGNUP || runtimeState.phase == EnginePhase.DISMISSING_POPUP
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.CardGiftcard,
-                title = "4. Claim 7-Day Gift → OK → Refresh ₹",
-                subtitle = "Claims gift → taps OK → refreshes amount → verifies credit",
-                enabled = settings.dailyBonusClaimEnabled,
-                active = runtimeState.phase == EnginePhase.CLAIMING_BONUS || runtimeState.phase == EnginePhase.REFRESHING_BALANCE || runtimeState.phase == EnginePhase.VERIFYING_BONUS
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.Close,
-                title = "5. Exit App (Back + Quit OK) & Repeat",
-                subtitle = "Exits cleanly and creates next clone (#7 → #8...) at ${settings.stepDelayMs}ms speed",
-                enabled = settings.autoExitAppAfterClaim,
-                active = runtimeState.phase == EnginePhase.EXITING_APP
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .background(
+                        if (settings.smartAdSkipEnabled) {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = if (settings.smartAdSkipEnabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = if (settings.smartAdSkipEnabled) {
+                        "Ad Analyzing System ON — auto-analyzes & skips ads between any steps"
+                    } else {
+                        "Ad Analyzing System OFF"
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            enabledSteps.forEachIndexed { idx, step ->
+                val isActive = runtimeState.isRunning && runtimeState.currentStepIndex == idx + 1
+                val detail = when (step.actionType) {
+                    ManualStepType.TAP_AND_TEXT -> "Paste '${step.inputText}' at ${(step.xNorm * 100).roundToInt()}%, ${(step.yNorm * 100).roundToInt()}%"
+                    ManualStepType.OPEN_LAST_CLONE -> "Opens last created clone (${settings.targetCloneAppName})"
+                    ManualStepType.BACK -> "Presses system Back button"
+                    else -> "Taps ${(step.xNorm * 100).roundToInt()}%, ${(step.yNorm * 100).roundToInt()}%"
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .background(
+                            if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        )
+                        .border(
+                            1.dp,
+                            if (isActive) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            MaterialTheme.shapes.small
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TouchApp,
+                        contentDescription = null,
+                        tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${idx + 1}. ${step.title}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                        )
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "${step.delayBeforeMs}ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun PipelineStepRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    enabled: Boolean,
-    active: Boolean
-) {
-    val bgColor = if (active) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-    }
-    val borderColor = if (active) MaterialTheme.colorScheme.primary else Color.Transparent
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(bgColor)
-            .border(1.dp, borderColor, MaterialTheme.shapes.small)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = when {
-                active -> MaterialTheme.colorScheme.primary
-                enabled -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            },
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Text(
-            text = if (enabled) "ON" else "OFF",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

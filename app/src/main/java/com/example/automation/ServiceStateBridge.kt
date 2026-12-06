@@ -1,7 +1,6 @@
 package com.example.automation
 
 import com.example.data.model.AutomationLogEntry
-import com.example.data.model.CalibrationTarget
 import com.example.data.model.EnginePhase
 import com.example.data.model.EngineRuntimeState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,8 +20,13 @@ object ServiceStateBridge {
         fun pauseOrResumeAutomation()
         fun stopAutomation()
         fun testOpenConfiguredApp()
-        fun startCalibration(target: CalibrationTarget)
-        fun cancelCalibration()
+        fun startManualStepPicker(
+            stepId: Int,
+            stepTitle: String,
+            initialXNorm: Float,
+            initialYNorm: Float
+        )
+        fun cancelManualStepPicker()
     }
 
     fun setServiceConnected(connected: Boolean) {
@@ -45,7 +49,7 @@ object ServiceStateBridge {
                 message = message,
                 isSuccess = isSuccess
             )
-            val updatedLogs = (listOf(entry) + current.recentLogs).take(40)
+            val updatedLogs = (listOf(entry) + current.recentLogs).take(50)
             current.copy(
                 phase = phase,
                 statusDetail = message,

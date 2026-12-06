@@ -9,14 +9,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.automation.ServiceStateBridge
 import com.example.automation.TapFlowAccessibilityService
-import com.example.data.local.AutomationRuleEntity
-import com.example.data.local.BonusClaimStatus
-import com.example.data.local.CloneBonusRecord
-import com.example.data.local.RuleActionType
+import com.example.data.local.ManualStepEntity
 import com.example.data.local.TapFlowDatabase
 import com.example.data.model.AppLaunchCandidate
 import com.example.data.model.AutomationSettings
-import com.example.data.model.CalibrationTarget
 import com.example.data.model.EngineRuntimeState
 import com.example.data.repository.AutomationRepository
 import com.example.data.repository.SettingsRepository
@@ -39,10 +35,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val runtimeState: StateFlow<EngineRuntimeState> = ServiceStateBridge.runtimeState
 
-    val bonusRecords: StateFlow<List<CloneBonusRecord>> = automationRepo.bonusRecordsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val rules: StateFlow<List<AutomationRuleEntity>> = automationRepo.rulesFlow
+    val manualSteps: StateFlow<List<ManualStepEntity>> = automationRepo.manualStepsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _installedApps = MutableStateFlow<List<AppLaunchCandidate>>(emptyList())
@@ -54,7 +47,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             val current = settingsRepo.getSettingsOnce()
-            automationRepo.ensureDefaultsSeeded(current.targetCloneAppName, current.cloneCount)
+            automationRepo.ensureDefaultsSeeded(current.targetCloneAppName)
             _installedApps.value = automationRepo.getInstalledLaunchableApps()
         }
         refreshServiceStatus()
@@ -99,12 +92,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ServiceStateBridge.commandListener?.testOpenConfiguredApp()
     }
 
-    fun startCalibration(target: CalibrationTarget) {
-        ServiceStateBridge.commandListener?.startCalibration(target)
+    fun startPickLocationForStep(step: ManualStepEntity) {
+        ServiceStateBridge.commandListener?.startManualStepPicker(
+            stepId = step.id,
+            stepTitle = step.title,
+            initialXNorm = step.xNorm,
+            initialYNorm = step.yNorm
+        )
     }
 
     fun clearLogs() {
         ServiceStateBridge.clearLogs()
+    }
+
+    fun addManualStep(
+        title: String,
+        actionType: String,
+        xNorm: Float,
+        yNorm: Float,
+        inputText: String,
+        delayBeforeMs: Long
+    ) {
+        viewModelScope.launch {
+            automationRepo.addStep(
+                title = title,
+                actionType = actionType,
+                xNorm = xNorm,
+                yNorm = yNorm,
+                inputText = inputText,
+                delayBeforeMs = delayBeforeMs
+            )
+        }
+    }
+
+    fun updateManualStep(step: ManualStepEntity) {
+        viewModelScope.launch {
+            automationRepo.updateStep(step)
+        }
+    }
+
+    fun toggleManualStep(step: ManualStepEntity) {
+        viewModelScope.launch {
+            automationRepo.toggleStepEnabled(step)
+        }
+    }
+
+    fun moveManualStep(stepId: Int, moveUp: Boolean) {
+        viewModelScope.launch {
+            automationRepo.moveStep(stepId, moveUp)
+        }
+    }
+
+    fun deleteManualStep(stepId: Int) {
+        viewModelScope.launch {
+            automationRepo.deleteStep(stepId)
+        }
+    }
+
+    fun resetDefaultManualSteps() {
+        viewModelScope.launch {
+            automationRepo.resetToDefaultSteps(settings.value.targetCloneAppName)
+        }
     }
 
     fun toggleCustomLaunchApp(enabled: Boolean) {
@@ -136,12 +184,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleCustomCloneTarget(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(customCloneTargetEnabled = enabled) }
-        }
-    }
-
     fun updateTargetCloneAppName(name: String) {
         viewModelScope.launch {
             settingsRepo.updateSettings {
@@ -150,7 +192,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targetClonePackageHint = ""
                 )
             }
-            automationRepo.syncSevenDayGrid(name.ifBlank { "WIN379" }, settings.value.cloneCount)
         }
     }
 
@@ -158,20 +199,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepo.updateSettings {
                 it.copy(
-                    customCloneTargetEnabled = true,
                     targetCloneAppName = candidate.appName,
                     targetClonePackageHint = candidate.packageName
                 )
             }
-            automationRepo.syncSevenDayGrid(candidate.appName, settings.value.cloneCount)
-        }
-    }
-
-    fun setCloneCount(count: Int) {
-        val clamped = count.coerceIn(1, 100)
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(cloneCount = clamped) }
-            automationRepo.syncSevenDayGrid(settings.value.targetCloneAppName, clamped.coerceAtMost(5))
         }
     }
 
@@ -182,64 +213,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleContinuousCloneLoop(enabled: Boolean) {
+    fun toggleContinuousLoop(enabled: Boolean) {
         viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(continuousCloneLoop = enabled) }
-        }
-    }
-
-    fun setActiveDay(day: Int) {
-        val clamped = day.coerceIn(1, 7)
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(activeDay = clamped) }
-        }
-    }
-
-    fun toggleOneTimeCloneSetup(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(oneTimeCloneSetupEnabled = enabled) }
-        }
-    }
-
-    fun setClonesAlreadyCreated(created: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(clonesAlreadyCreated = created) }
-        }
-    }
-
-    fun toggleDismissPopups(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(dismissPopupsEnabled = enabled) }
-        }
-    }
-
-    fun toggleGuestSignUp(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(guestSignUpEnabled = enabled) }
+            settingsRepo.updateSettings { it.copy(continuousLoop = enabled) }
         }
     }
 
     fun toggleSmartAdSkip(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(smartAdSkipEnabled = enabled) }
-        }
-    }
-
-    fun toggleDailyBonusClaim(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(dailyBonusClaimEnabled = enabled) }
-        }
-    }
-
-    fun toggleAutoRefreshBalance(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(autoRefreshBalanceEnabled = enabled) }
-        }
-    }
-
-    fun toggleAutoExitAfterClaim(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(autoExitAppAfterClaim = enabled) }
         }
     }
 
@@ -270,74 +252,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateMaxAdSkipClicks(clicks: Int) {
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(maxAdSkipClicks = clicks.coerceIn(1, 5)) }
-        }
-    }
-
-    fun updatePopupKeywords(keywords: String) {
-        viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(popupKeywords = keywords) }
-        }
-    }
-
-    fun markBonusStatus(day: Int, cloneIndex: Int, verified: Boolean) {
-        viewModelScope.launch {
-            automationRepo.recordBonusResult(
-                dayNumber = day,
-                cloneIndex = cloneIndex,
-                targetAppName = settings.value.targetCloneAppName,
-                status = if (verified) BonusClaimStatus.CLAIMED_VERIFIED else BonusClaimStatus.PENDING,
-                rewardText = AutomationRepository.expectedRewardHint(day),
-                preBalance = "",
-                postBalance = if (verified) "Verified" else "",
-                verifiedAdded = verified
-            )
-        }
-    }
-
-    fun resetSevenDayLog() {
-        viewModelScope.launch {
-            automationRepo.resetSevenDayLog(
-                settings.value.targetCloneAppName,
-                settings.value.cloneCount
-            )
-        }
-    }
-
-    fun toggleRule(rule: AutomationRuleEntity) {
-        viewModelScope.launch {
-            automationRepo.toggleRule(rule)
-        }
-    }
-
-    fun addCustomRule(
-        name: String,
-        triggerKeywords: String,
-        targetNodeKeywords: String,
-        repeatClicks: Int,
-        waitSeconds: Int
-    ) {
-        if (name.isBlank()) return
-        viewModelScope.launch {
-            automationRepo.saveRule(
-                AutomationRuleEntity(
-                    name = name.trim(),
-                    triggerKeywords = triggerKeywords.trim(),
-                    actionType = RuleActionType.CUSTOM_TAP,
-                    targetNodeKeywords = targetNodeKeywords.trim(),
-                    fallbackX = 0.5f,
-                    fallbackY = 0.5f,
-                    waitSeconds = waitSeconds.coerceIn(0, 30),
-                    repeatClicks = repeatClicks.coerceIn(1, 5),
-                    isEnabled = true,
-                    priority = 20
-                )
-            )
-        }
-    }
-
-    fun deleteRule(ruleId: Int) {
-        viewModelScope.launch {
-            automationRepo.deleteRule(ruleId)
         }
     }
 
