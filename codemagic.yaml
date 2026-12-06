@@ -2,7 +2,7 @@ workflows:
   android-debug-apk:
     name: TapFlow Debug APK
     max_build_duration: 60
-    instance_type: linux_x2
+    instance_type: mac_mini_m2
     environment:
       java: 21
       vars:
@@ -11,12 +11,18 @@ workflows:
       - name: Set up Android SDK and permissions
         script: |
           chmod +x gradlew
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "sdk.dir=$SDK_DIR" > "$CM_BUILD_DIR/local.properties"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          elif [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
       - name: Prepare debug keystore
         script: |
           if [ -f "$CM_BUILD_DIR/debug.keystore.base64" ]; then
-            base64 -d "$CM_BUILD_DIR/debug.keystore.base64" > "$CM_BUILD_DIR/debug.keystore"
+            python3 -c 'import base64, sys; open(sys.argv[2], "wb").write(base64.b64decode(open(sys.argv[1]).read()))' \
+              "$CM_BUILD_DIR/debug.keystore.base64" "$CM_BUILD_DIR/debug.keystore"
           elif [ ! -f "$CM_BUILD_DIR/debug.keystore" ]; then
             keytool -genkeypair -v -keystore "$CM_BUILD_DIR/debug.keystore" \
               -storepass android -alias androiddebugkey -keypass android \
@@ -43,7 +49,7 @@ workflows:
   android-release-apk:
     name: TapFlow Release APK & AAB
     max_build_duration: 60
-    instance_type: linux_x2
+    instance_type: mac_mini_m2
     environment:
       android_signing:
         - tapflow_keystore
@@ -52,10 +58,15 @@ workflows:
       - name: Set up Android SDK and keystore
         script: |
           chmod +x gradlew
-          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "sdk.dir=$SDK_DIR" > "$CM_BUILD_DIR/local.properties"
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          elif [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
           if [ -n "$CM_KEYSTORE" ]; then
-            echo "$CM_KEYSTORE" | base64 -d > "$CM_BUILD_DIR/my-upload-key.jks"
+            python3 -c 'import base64, os; open(os.environ["CM_BUILD_DIR"] + "/my-upload-key.jks", "wb").write(base64.b64decode(os.environ["CM_KEYSTORE"]))'
             echo "KEYSTORE_PATH=$CM_BUILD_DIR/my-upload-key.jks" >> "$CM_ENV"
             echo "STORE_PASSWORD=$CM_KEYSTORE_PASSWORD" >> "$CM_ENV"
             echo "KEY_PASSWORD=$CM_KEY_PASSWORD" >> "$CM_ENV"
