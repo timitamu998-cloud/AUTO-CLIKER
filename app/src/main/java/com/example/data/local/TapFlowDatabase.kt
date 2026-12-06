@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 
 @Database(
     entities = [ManualStepEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class TapFlowDatabase : RoomDatabase() {

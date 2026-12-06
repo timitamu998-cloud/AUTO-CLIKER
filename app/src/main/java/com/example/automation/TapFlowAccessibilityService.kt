@@ -74,6 +74,14 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 overlayManager.showTapMarker(x, y)
             }
         }
+        AccessibilityNodeHelper.beforeTapGesture = { x, y ->
+            if (overlayManager.isPointOverController(x, y)) {
+                overlayManager.setControllerTouchable(false)
+            }
+        }
+        AccessibilityNodeHelper.afterTapGesture = {
+            overlayManager.setControllerTouchable(true)
+        }
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
@@ -109,6 +117,8 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
     override fun onDestroy() {
         super.onDestroy()
         AccessibilityNodeHelper.tapVisualListener = null
+        AccessibilityNodeHelper.beforeTapGesture = null
+        AccessibilityNodeHelper.afterTapGesture = null
         ServiceStateBridge.commandListener = null
         ServiceStateBridge.setServiceConnected(false)
         overlayManager.clearTapMarkers()
@@ -320,35 +330,58 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
 
         when (step.actionType) {
             ManualStepType.TAP -> {
+                val resolved = waitAndResolveSmartTarget(step, settings, tapX, tapY, w, h)
+                val targetNode = resolved.node
+                val actualX = targetNode?.bounds?.centerX()?.toFloat() ?: tapX
+                val actualY = targetNode?.bounds?.centerY()?.toFloat() ?: tapY
+                val pctX = ((actualX / w) * 100f).toInt().coerceIn(0, 100)
+                val pctY = ((actualY / h) * 100f).toInt().coerceIn(0, 100)
+
+                val modeTag = if (targetNode != null) resolved.reason else "Saved spot"
                 ServiceStateBridge.appendLog(
                     EnginePhase.EXECUTING_STEP,
-                    "Step $stepNumber/$totalSteps: Tap '${step.title}' (${(step.xNorm * 100).toInt()}%, ${(step.yNorm * 100).toInt()}%)"
+                    "Step $stepNumber/$totalSteps: $modeTag -> tap ($pctX%, $pctY%)"
                 )
-                AccessibilityNodeHelper.performTapAt(this, tapX, tapY)
+                AccessibilityNodeHelper.tapNodeOrPoint(this, targetNode, tapX, tapY)
             }
 
             ManualStepType.TAP_AND_TEXT -> {
+                val textToPaste = step.inputText.ifBlank {
+                    if (step.title.contains("app name", ignoreCase = true)) settings.targetCloneAppName else ""
+                }
+                var resolved = waitAndResolveSmartTarget(step, settings, tapX, tapY, w, h)
+
+                if (resolved.reason == "Expand Search icon before paste" && resolved.node != null) {
+                    AccessibilityNodeHelper.tapNodeOrPoint(this, resolved.node, tapX, tapY)
+                    waitRespectingPause(320L)
+                    resolved = waitAndResolveSmartTarget(step, settings, tapX, tapY, w, h)
+                }
+
+                val targetNode = resolved.node
+                val actualX = targetNode?.bounds?.centerX()?.toFloat() ?: tapX
+                val actualY = targetNode?.bounds?.centerY()?.toFloat() ?: tapY
+
                 ServiceStateBridge.appendLog(
                     EnginePhase.EXECUTING_STEP,
-                    "Step $stepNumber/$totalSteps: Tap & paste '${step.inputText}'"
+                    "Step $stepNumber/$totalSteps: ${if (targetNode != null) resolved.reason else "Saved field"} -> paste '$textToPaste'"
                 )
-                AccessibilityNodeHelper.performTapAt(this, tapX, tapY)
-                waitRespectingPause(240L)
+                AccessibilityNodeHelper.tapNodeOrPoint(this, targetNode, actualX, actualY)
+                waitRespectingPause(220L)
 
                 if (analyzeAndSkipAdIfPresent(settings)) {
-                    AccessibilityNodeHelper.performTapAt(this, tapX, tapY)
-                    waitRespectingPause(240L)
+                    AccessibilityNodeHelper.tapNodeOrPoint(this, targetNode, actualX, actualY)
+                    waitRespectingPause(220L)
                 }
 
                 val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
                 val pasted = AccessibilityNodeHelper.inputOrPasteText(
                     service = this,
                     nodes = nodes,
-                    targetX = tapX,
-                    targetY = tapY,
-                    value = step.inputText
+                    targetX = actualX,
+                    targetY = actualY,
+                    value = textToPaste
                 )
-                if (!pasted && step.inputText.isNotBlank()) {
+                if (!pasted && textToPaste.isNotBlank()) {
                     ServiceStateBridge.appendLog(
                         EnginePhase.EXECUTING_STEP,
                         "Step $stepNumber/$totalSteps: Tapped field (manual paste fallback if canvas)",
@@ -382,6 +415,45 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         }
     }
 
+    private suspend fun waitAndResolveSmartTarget(
+        step: ManualStepEntity,
+        settings: AutomationSettings,
+        fallbackX: Float,
+        fallbackY: Float,
+        screenWidth: Int,
+        screenHeight: Int
+    ): SmartStepResolution {
+        val maxPollMs = 3400L
+        var elapsed = 0L
+        var lastResolution = SmartStepResolution(null, "Using saved spot", shouldWaitMore = false)
+
+        while (elapsed <= maxPollMs) {
+            analyzeAndSkipAdIfPresent(settings)
+            val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            lastResolution = AccessibilityNodeHelper.resolveSmartStepTarget(
+                stepTitle = step.title,
+                actionType = step.actionType,
+                inputText = step.inputText,
+                targetAppName = settings.targetCloneAppName,
+                packageHint = settings.targetClonePackageHint,
+                fallbackX = fallbackX,
+                fallbackY = fallbackY,
+                nodes = nodes,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+
+            if (lastResolution.node != null || !lastResolution.shouldWaitMore) {
+                return lastResolution
+            }
+
+            waitRespectingPause(180L)
+            elapsed += 180L
+        }
+
+        return lastResolution
+    }
+
     /**
      * Scrolls/scans Clone Master to locate the LAST created clone (highest clone # / bottom-most card)
      * and taps safely on its left icon/title area so the '+' FAB is never triggered.
@@ -395,19 +467,35 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         settings: AutomationSettings
     ) {
         val (w, h) = getScreenDimensions()
+
+        // Wait up to ~4.5s for Clone Master Dashboard to reappear after cloning finishes
         var nodes = AccessibilityNodeHelper.collectScreenNodes(this)
-        if (analyzeAndSkipAdIfPresent(settings, nodes)) {
+        var waitElapsed = 0L
+        while (waitElapsed < 4500L) {
+            if (analyzeAndSkipAdIfPresent(settings, nodes)) {
+                nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            }
+            if (AccessibilityNodeHelper.isOnCloneMasterDashboard(nodes, w, h) &&
+                !AccessibilityNodeHelper.isOnCloneMasterAppPicker(nodes, h)
+            ) {
+                break
+            }
+            if (!AccessibilityNodeHelper.hasExposedUiHierarchy(nodes) && waitElapsed >= 600L) {
+                break
+            }
+            waitRespectingPause(200L)
+            waitElapsed += 200L
             nodes = AccessibilityNodeHelper.collectScreenNodes(this)
         }
 
-        // Scroll toward bottom if more clone cards exist below the current viewport
+        // Scroll toward bottom until newest/last clone card stabilizes (up to 6 swipes)
         var (bestNum, bestCard) = AccessibilityNodeHelper.findLastCreatedCloneCard(nodes, targetAppName, w, h)
-        for (scrollTry in 0..2) {
+        for (scrollTry in 0..5) {
             AccessibilityNodeHelper.performSwipe(this, w * 0.5f, h * 0.76f, w * 0.5f, h * 0.28f)
-            waitRespectingPause(190L)
+            waitRespectingPause(210L)
             val afterScroll = AccessibilityNodeHelper.collectScreenNodes(this)
             val (nextNum, nextCard) = AccessibilityNodeHelper.findLastCreatedCloneCard(afterScroll, targetAppName, w, h)
-            if (nextNum > bestNum || (nextCard != null && nextCard.bounds.centerY() > (bestCard?.bounds?.centerY() ?: 0))) {
+            if (nextNum > bestNum || (nextCard != null && nextCard.bounds.centerY() > (bestCard?.bounds?.centerY() ?: 0) + 12)) {
                 bestNum = maxOf(bestNum, nextNum)
                 bestCard = nextCard
                 nodes = afterScroll
@@ -421,7 +509,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         }
 
         if (bestCard != null) {
-            val safeTapX = minOf(bestCard.bounds.centerX().toFloat(), w * 0.38f).coerceAtLeast(w * 0.14f)
+            val safeTapX = minOf(bestCard.bounds.centerX().toFloat(), w * 0.34f).coerceAtLeast(w * 0.14f)
             val safeTapY = bestCard.bounds.centerY().toFloat()
             ServiceStateBridge.appendLog(
                 EnginePhase.OPENING_CLONE,

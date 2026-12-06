@@ -42,10 +42,22 @@ data class NodeSnapshot(
         get() = listOf(text, contentDescription).filter { it.isNotBlank() }.joinToString(" ").trim()
 }
 
+data class SmartStepResolution(
+    val node: NodeSnapshot?,
+    val reason: String,
+    val shouldWaitMore: Boolean = false
+)
+
 object AccessibilityNodeHelper {
 
     @Volatile
     var tapVisualListener: ((Float, Float) -> Unit)? = null
+
+    @Volatile
+    var beforeTapGesture: ((Float, Float) -> Unit)? = null
+
+    @Volatile
+    var afterTapGesture: (() -> Unit)? = null
 
     private val countdownRegex = Regex(
         """(?:reward\s*in|close\s*in|skip\s*in|ad\s*ends\s*in|in)?\s*(\d{1,2})\s*(?:seconds?|secs?|s)\b""",
@@ -83,21 +95,31 @@ object AccessibilityNodeHelper {
 
     fun collectScreenNodes(service: AccessibilityService): List<NodeSnapshot> {
         val result = mutableListOf<NodeSnapshot>()
+        val seenRoots = mutableSetOf<AccessibilityNodeInfo>()
         val roots = mutableListOf<AccessibilityNodeInfo>()
+        val ownPackage = service.packageName
+
+        fun addRootIfAllowed(root: AccessibilityNodeInfo?) {
+            if (root == null) return
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg == ownPackage || pkg == "com.android.systemui") return
+            if (seenRoots.add(root)) {
+                roots.add(root)
+            }
+        }
+
+        // Put the active app window first so activePackage always reflects the foreground app
+        addRootIfAllowed(service.rootInActiveWindow)
 
         try {
             service.windows?.forEach { window ->
-                window.root?.let { roots.add(it) }
+                addRootIfAllowed(window.root)
             }
         } catch (_: Exception) {
         }
 
-        if (roots.isEmpty()) {
-            service.rootInActiveWindow?.let { roots.add(it) }
-        }
-
         roots.forEach { root ->
-            traverseNode(root, result, depth = 0)
+            traverseNode(root, result, depth = 0, ownPackage = ownPackage)
         }
         return result
     }
@@ -105,9 +127,13 @@ object AccessibilityNodeHelper {
     private fun traverseNode(
         node: AccessibilityNodeInfo?,
         output: MutableList<NodeSnapshot>,
-        depth: Int
+        depth: Int,
+        ownPackage: String
     ) {
         if (node == null || depth > 40) return
+        val pkg = node.packageName?.toString().orEmpty()
+        if (pkg == ownPackage || pkg == "com.android.systemui") return
+
         val rect = Rect()
         node.getBoundsInScreen(rect)
         val screenBounds = ScreenBounds(rect.left, rect.top, rect.right, rect.bottom)
@@ -119,7 +145,7 @@ object AccessibilityNodeHelper {
                     contentDescription = node.contentDescription?.toString()?.trim().orEmpty(),
                     viewId = node.viewIdResourceName.orEmpty(),
                     className = node.className?.toString().orEmpty(),
-                    packageName = node.packageName?.toString().orEmpty(),
+                    packageName = pkg,
                     bounds = screenBounds,
                     isClickable = node.isClickable,
                     isEnabled = node.isEnabled,
@@ -130,8 +156,14 @@ object AccessibilityNodeHelper {
         }
 
         for (i in 0 until node.childCount) {
-            traverseNode(node.getChild(i), output, depth + 1)
+            traverseNode(node.getChild(i), output, depth + 1, ownPackage)
         }
+    }
+
+    fun hasExposedUiHierarchy(nodes: List<NodeSnapshot>): Boolean {
+        return nodes.count {
+            it.combinedLabel.isNotBlank() || it.isEditable || (it.isClickable && it.bounds.height() < 600)
+        } >= 3
     }
 
     fun findBestMatchingNode(
@@ -139,7 +171,12 @@ object AccessibilityNodeHelper {
         keywords: List<String>,
         clickablePreferred: Boolean = true,
         minTopY: Int = 0,
-        excludeEditable: Boolean = false
+        excludeEditable: Boolean = false,
+        maxBottomY: Int = Int.MAX_VALUE,
+        nearX: Float? = null,
+        nearY: Float? = null,
+        screenWidth: Int = 1080,
+        screenHeight: Int = 2400
     ): NodeSnapshot? {
         val cleaned = keywords.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return null
@@ -148,8 +185,11 @@ object AccessibilityNodeHelper {
         var bestScore = Int.MIN_VALUE
 
         for (node in nodes) {
-            if (node.bounds.centerY() < minTopY) continue
+            val cy = node.bounds.centerY()
+            val cx = node.bounds.centerX()
+            if (cy < minTopY || cy > maxBottomY) continue
             if (excludeEditable && node.isEditable) continue
+            if (node.bounds.width() > screenWidth * 0.95f && node.bounds.height() > screenHeight * 0.65f) continue
 
             val label = node.combinedLabel
             val viewId = node.viewId
@@ -166,6 +206,11 @@ object AccessibilityNodeHelper {
                 if (score > 0) {
                     if (clickablePreferred && node.isClickable) score += 20
                     if (node.isEnabled) score += 10
+                    if (nearX != null && nearY != null) {
+                        val dist = abs(cx - nearX) + abs(cy - nearY)
+                        val proximityBonus = (20 - (dist / (screenHeight * 0.08f)).toInt()).coerceIn(0, 20)
+                        score += proximityBonus
+                    }
                     if (score > bestScore) {
                         bestScore = score
                         bestNode = node
@@ -184,7 +229,15 @@ object AccessibilityNodeHelper {
     ): NodeSnapshot? {
         val multiCharKeywords = listOf("close", "dismiss", "cancel", "skip", ">>", "no thanks", "continue to app")
         val exactCloseGlyphs = setOf("x", "×", "✕", "✖", "╳")
-        val minY = if (isAdScreen) 0f else screenHeight * 0.085f
+        val hasPromoPopup = screenContainsAnyKeyword(
+            nodes,
+            listOf("First Deposit", "100% Cashback", "7 Day Gifts", "Deposit Amount")
+        ) != null
+        val minY = when {
+            isAdScreen -> 0f
+            hasPromoPopup -> screenHeight * 0.075f
+            else -> screenHeight * 0.085f
+        }
 
         var bestMatch: NodeSnapshot? = null
         var bestScore = Int.MIN_VALUE
@@ -229,8 +282,13 @@ object AccessibilityNodeHelper {
         return nodes.firstOrNull { node ->
             val cy = node.bounds.centerY().toFloat()
             val cx = node.bounds.centerX().toFloat()
-            val inBand = cy in (if (isAdScreen) screenHeight * 0.02f else screenHeight * 0.095f)..(screenHeight * 0.30f)
-            val inCorner = cx > screenWidth * 0.78f || (isAdScreen && cx < screenWidth * 0.22f)
+            val minCornerY = when {
+                isAdScreen -> screenHeight * 0.02f
+                hasPromoPopup -> screenHeight * 0.08f
+                else -> screenHeight * 0.095f
+            }
+            val inBand = cy in minCornerY..(screenHeight * 0.30f)
+            val inCorner = cx > screenWidth * 0.76f || (isAdScreen && cx < screenWidth * 0.22f)
             val compactSize = node.bounds.width() in 28..180 && node.bounds.height() in 28..180
             val isActionClass = node.className.contains("Image", ignoreCase = true) ||
                 node.className.contains("Button", ignoreCase = true) ||
@@ -793,6 +851,284 @@ object AccessibilityNodeHelper {
         )
     }
 
+    private val pageSuffixRegex = Regex("""\(page\s*\d+\)""", RegexOption.IGNORE_CASE)
+    private val stepNoiseWords = setOf(
+        "tap", "click", "press", "open", "close", "paste", "type", "enter", "select",
+        "button", "btn", "icon", "row", "spot", "step", "popup", "dialog", "modal",
+        "screen", "account", "to", "on", "in", "at", "for", "the", "a", "an", "and",
+        "create", "last", "created", "clone", "app"
+    )
+
+    fun extractKeywordsFromStepTitle(stepTitle: String): List<String> {
+        val withoutPage = stepTitle.replace(pageSuffixRegex, " ").trim()
+        if (withoutPage.isEmpty()) return emptyList()
+
+        val rawTokens = withoutPage
+            .split(Regex("""[\s,;|]+"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        val meaningfulTokens = rawTokens.filter { token ->
+            val lower = token.lowercase().trim('(', ')', '[', ']')
+            lower.isNotEmpty() && lower !in stepNoiseWords && lower != "/" && lower != "-"
+        }
+
+        val result = linkedSetOf<String>()
+        val joined = meaningfulTokens.joinToString(" ").trim()
+        if (joined.length >= 2) {
+            result.add(joined)
+        }
+        withoutPage.split("/", "|").forEach { part ->
+            val cleanedPart = part
+                .split(Regex("""\s+"""))
+                .filter { it.lowercase() !in stepNoiseWords }
+                .joinToString(" ")
+                .trim()
+            if (cleanedPart.length >= 2) result.add(cleanedPart)
+        }
+        meaningfulTokens.forEach { token ->
+            if (token.length >= 2 || token == "+") {
+                result.add(token)
+            }
+        }
+        return result.toList()
+    }
+
+    /**
+     * Analyzes the live screen hierarchy and matches the user-named step to the actual UI node
+     * on screen (while respecting Clone Master banner-ad guards and transition waits).
+     */
+    fun resolveSmartStepTarget(
+        stepTitle: String,
+        actionType: String,
+        inputText: String,
+        targetAppName: String,
+        packageHint: String,
+        fallbackX: Float,
+        fallbackY: Float,
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): SmartStepResolution {
+        val lower = stepTitle.lowercase()
+        val hasUi = hasExposedUiHierarchy(nodes)
+        val onDashboard = isOnCloneMasterDashboard(nodes, screenWidth, screenHeight)
+        val onPicker = isOnCloneMasterAppPicker(nodes, screenHeight)
+
+        // 1. Tap + Button (Clone Master Dashboard FAB)
+        if (lower.contains("+") || lower.contains("plus") || lower.contains("create clone") || lower.contains("add app")) {
+            val fab = findCloneMasterPlusFab(nodes, screenWidth, screenHeight)
+            return if (fab != null) {
+                SmartStepResolution(fab, "Matched '+' button")
+            } else {
+                SmartStepResolution(null, "Waiting for '+' button", shouldWaitMore = hasUi && !onPicker)
+            }
+        }
+
+        // 2. Tap Search Icon in Clone Master App Picker
+        if (actionType != "TAP_AND_TEXT" && (lower.contains("search icon") || lower.contains("magnifying") ||
+                (lower.contains("search") && !lower.contains("paste")))
+        ) {
+            if (onDashboard) {
+                return SmartStepResolution(null, "Waiting for App Picker screen", shouldWaitMore = true)
+            }
+            val alreadyOpenSearch = nodes.firstOrNull {
+                it.isEditable && it.isEnabled && it.bounds.centerY() < screenHeight * 0.16f
+            }
+            if (alreadyOpenSearch != null) {
+                return SmartStepResolution(alreadyOpenSearch, "Search box already open")
+            }
+            val searchIcon = findAppPickerSearchIcon(nodes, screenWidth, screenHeight)
+            return if (searchIcon != null) {
+                SmartStepResolution(searchIcon, "Matched toolbar Search icon")
+            } else {
+                SmartStepResolution(null, "Waiting for Search icon", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 3. Tap & Paste Text (Editable input field)
+        if (actionType == "TAP_AND_TEXT") {
+            val topSearchTarget = lower.contains("app name") || lower.contains("search")
+            val keywords = extractKeywordsFromStepTitle(stepTitle)
+            val editableNodes = nodes.filter { it.isEditable && it.isEnabled }
+            val matchedEditable = if (topSearchTarget) {
+                editableNodes.firstOrNull { it.bounds.centerY() < screenHeight * 0.18f }
+            } else {
+                editableNodes.firstOrNull { node ->
+                    keywords.any { kw ->
+                        node.combinedLabel.contains(kw, ignoreCase = true) ||
+                            node.viewId.contains(kw, ignoreCase = true)
+                    }
+                } ?: findEditableNodeNearPoint(nodes, fallbackX, fallbackY)
+            }
+
+            if (matchedEditable != null) {
+                return SmartStepResolution(matchedEditable, "Matched input box for text")
+            }
+            if (onPicker && topSearchTarget) {
+                val searchIcon = findAppPickerSearchIcon(nodes, screenWidth, screenHeight)
+                if (searchIcon != null) {
+                    return SmartStepResolution(searchIcon, "Expand Search icon before paste", shouldWaitMore = false)
+                }
+            }
+            return SmartStepResolution(null, "Waiting for input field", shouldWaitMore = hasUi && topSearchTarget)
+        }
+
+        // 4. Tap App Row to Clone in App Picker (e.g. WIN379)
+        if (lower.contains("app row") || lower.contains("to clone") || lower.contains("select app") ||
+            (targetAppName.isNotBlank() && lower.contains(targetAppName.lowercase()))
+        ) {
+            val rowName = inputText.ifBlank { targetAppName }
+            val appRow = findTargetAppInPicker(nodes, rowName, packageHint, screenWidth, screenHeight)
+            return if (appRow != null) {
+                SmartStepResolution(appRow, "Matched app row '$rowName'")
+            } else {
+                SmartStepResolution(
+                    node = null,
+                    reason = "Waiting for '$rowName' in list",
+                    shouldWaitMore = onPicker || hasUi
+                )
+            }
+        }
+
+        // 5. Sign In / Sign Up
+        if (lower.contains("sign in") || lower.contains("sign up")) {
+            val btn = findBestMatchingNode(
+                nodes = nodes,
+                keywords = listOf("Sign In / Sign Up", "Sign In", "Sign Up", "Login / Register", "Register", "Login"),
+                clickablePreferred = true,
+                minTopY = (screenHeight * 0.10f).toInt(),
+                excludeEditable = true,
+                maxBottomY = (screenHeight * 0.78f).toInt(),
+                nearX = fallbackX,
+                nearY = fallbackY,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+            return if (btn != null) {
+                SmartStepResolution(btn, "Matched 'Sign In / Sign Up'")
+            } else {
+                val wait = hasUi && !isOnGuestLoginScreen(nodes, screenWidth, screenHeight)
+                SmartStepResolution(null, "Waiting for Sign In / Sign Up", shouldWaitMore = wait)
+            }
+        }
+
+        // 6. Guest Account
+        if (lower.contains("guest") || lower.contains("visitor")) {
+            val guestBtn = findGuestButtonNode(nodes, screenWidth, screenHeight)
+            return if (guestBtn != null) {
+                SmartStepResolution(guestBtn, "Matched 'Guest' button")
+            } else {
+                SmartStepResolution(null, "Waiting for 'Guest' button", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 7. Close Popup / 100% Cashback X
+        if (lower.contains("cashback") || lower.contains("first deposit") ||
+            lower.contains("close") || lower.contains("dismiss") || lower.contains(" x ")
+        ) {
+            val closeBtn = findCloseIconNode(nodes, screenWidth, screenHeight, isAdScreen = false)
+            return if (closeBtn != null) {
+                SmartStepResolution(closeBtn, "Matched popup close 'X'")
+            } else {
+                SmartStepResolution(null, "Waiting for popup close 'X'", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 8. 7 Day Gifts Claim
+        if (lower.contains("claim") || lower.contains("7 day") || lower.contains("gift")) {
+            val claimBtn = findBestMatchingNode(
+                nodes = nodes,
+                keywords = listOf("Claim", "Claim Now", "Collect", "Receive", "Get"),
+                clickablePreferred = true,
+                minTopY = (screenHeight * 0.35f).toInt(),
+                excludeEditable = true,
+                maxBottomY = (screenHeight * 0.92f).toInt(),
+                nearX = fallbackX,
+                nearY = fallbackY,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+            return if (claimBtn != null) {
+                SmartStepResolution(claimBtn, "Matched 'Claim' button")
+            } else {
+                SmartStepResolution(null, "Waiting for 'Claim' button", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 9. Balance Refresh icon
+        if (lower.contains("refresh") || lower.contains("reload")) {
+            val refreshBtn = findRefreshButtonNearBalance(nodes, screenWidth, screenHeight)
+            return if (refreshBtn != null) {
+                SmartStepResolution(refreshBtn, "Matched balance refresh icon")
+            } else {
+                SmartStepResolution(null, "Waiting for refresh icon", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 10. Exit App OK confirmation
+        if (lower.contains("exit") || lower.contains("quit")) {
+            val quitOk = findQuitConfirmButton(nodes) ?: findBestMatchingNode(
+                nodes = nodes,
+                keywords = listOf("OK", "Confirm", "Yes", "Exit"),
+                clickablePreferred = true,
+                minTopY = (screenHeight * 0.40f).toInt(),
+                excludeEditable = true,
+                maxBottomY = (screenHeight * 0.78f).toInt(),
+                nearX = fallbackX,
+                nearY = fallbackY,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+            return if (quitOk != null) {
+                SmartStepResolution(quitOk, "Matched Exit 'OK' button")
+            } else {
+                SmartStepResolution(null, "Waiting for Exit 'OK'", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 11. Congratulations OK
+        if (lower.contains("congratulations") || lower.contains("congrats") || Regex("""\bok\b""").containsMatchIn(lower)) {
+            val okBtn = findBestMatchingNode(
+                nodes = nodes,
+                keywords = listOf("OK", "Confirm", "Got it", "Collect"),
+                clickablePreferred = true,
+                minTopY = (screenHeight * 0.42f).toInt(),
+                excludeEditable = true,
+                maxBottomY = (screenHeight * 0.88f).toInt(),
+                nearX = fallbackX,
+                nearY = fallbackY,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+            return if (okBtn != null) {
+                SmartStepResolution(okBtn, "Matched 'OK' button")
+            } else {
+                SmartStepResolution(null, "Waiting for 'OK' button", shouldWaitMore = hasUi)
+            }
+        }
+
+        // 12. Generic custom step-name matcher
+        val extracted = extractKeywordsFromStepTitle(stepTitle)
+        if (extracted.isNotEmpty()) {
+            val matched = findBestMatchingNode(
+                nodes = nodes,
+                keywords = extracted,
+                clickablePreferred = true,
+                excludeEditable = true,
+                nearX = fallbackX,
+                nearY = fallbackY,
+                screenWidth = screenWidth,
+                screenHeight = screenHeight
+            )
+            if (matched != null) {
+                return SmartStepResolution(matched, "Matched '${matched.combinedLabel.ifBlank { extracted.first() }}'")
+            }
+        }
+
+        return SmartStepResolution(null, "Using saved spot", shouldWaitMore = false)
+    }
+
     suspend fun tapNodeOrPoint(
         service: AccessibilityService,
         node: NodeSnapshot?,
@@ -816,28 +1152,33 @@ object AccessibilityNodeHelper {
         val safeX = x.coerceAtLeast(1f)
         val safeY = y.coerceAtLeast(1f)
         val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 55L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
-        return suspendCancellableCoroutine { cont ->
-            val dispatched = service.dispatchGesture(
-                gesture,
-                object : AccessibilityService.GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) {
-                        if (cont.isActive) cont.resume(true)
-                    }
+        beforeTapGesture?.invoke(safeX, safeY)
+        try {
+            return suspendCancellableCoroutine { cont ->
+                val dispatched = service.dispatchGesture(
+                    gesture,
+                    object : AccessibilityService.GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            if (cont.isActive) cont.resume(true)
+                        }
 
-                    override fun onCancelled(gestureDescription: GestureDescription?) {
-                        if (cont.isActive) cont.resume(false)
-                    }
-                },
-                null
-            )
-            if (dispatched) {
-                tapVisualListener?.invoke(safeX, safeY)
-            } else if (cont.isActive) {
-                cont.resume(false)
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    },
+                    null
+                )
+                if (dispatched) {
+                    tapVisualListener?.invoke(safeX, safeY)
+                } else if (cont.isActive) {
+                    cont.resume(false)
+                }
             }
+        } finally {
+            afterTapGesture?.invoke()
         }
     }
 

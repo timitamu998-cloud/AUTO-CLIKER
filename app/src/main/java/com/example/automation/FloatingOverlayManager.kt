@@ -202,6 +202,42 @@ class FloatingOverlayManager(
         controllerParams = null
     }
 
+    fun isPointOverController(screenX: Float, screenY: Float): Boolean {
+        val view = controllerView ?: return false
+        if (view.width <= 0 || view.height <= 0) return false
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val pad = dp(8)
+        return screenX >= (loc[0] - pad) &&
+            screenX <= (loc[0] + view.width + pad) &&
+            screenY >= (loc[1] - pad) &&
+            screenY <= (loc[1] + view.height + pad)
+    }
+
+    fun setControllerTouchable(touchable: Boolean) {
+        val view = controllerView ?: return
+        val params = controllerParams ?: return
+        val apply = Runnable {
+            val newFlags = if (touchable) {
+                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (params.flags != newFlags) {
+                params.flags = newFlags
+                try {
+                    windowManager.updateViewLayout(view, params)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply.run()
+        } else {
+            mainHandler.post(apply)
+        }
+    }
+
     /**
      * Shows a draggable crosshair reticle + compact Set/Cancel bar so the user can open ANY app,
      * navigate to the exact popup or text box, drag the crosshair onto it, and tap Set Here.

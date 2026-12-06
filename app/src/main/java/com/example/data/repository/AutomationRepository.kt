@@ -213,8 +213,8 @@ class AutomationRepository(
                 stepOrder = 8,
                 title = "Close 100% Cashback X (Page 8)",
                 actionType = ManualStepType.TAP,
-                xNorm = 0.900f,
-                yNorm = 0.125f,
+                xNorm = 0.930f,
+                yNorm = 0.120f,
                 delayBeforeMs = 900L
             ),
             ManualStepEntity(

@@ -361,8 +361,8 @@ class ExampleUnitTest {
         assertEquals(ManualStepType.TAP, steps[6].actionType) // Guest
         assertEquals(0.500f, steps[6].xNorm, 0.001f)
         assertEquals(0.645f, steps[6].yNorm, 0.001f)
-        assertEquals(0.900f, steps[7].xNorm, 0.001f) // Cashback X
-        assertEquals(0.125f, steps[7].yNorm, 0.001f)
+        assertEquals(0.930f, steps[7].xNorm, 0.001f) // Cashback X
+        assertEquals(0.120f, steps[7].yNorm, 0.001f)
         assertEquals(0.500f, steps[8].xNorm, 0.001f) // 7 Day Gifts Claim
         assertEquals(0.755f, steps[8].yNorm, 0.001f)
         assertEquals(0.500f, steps[9].xNorm, 0.001f) // Congratulations OK
@@ -372,5 +372,98 @@ class ExampleUnitTest {
         assertEquals(ManualStepType.BACK, steps[11].actionType) // Press Back
         assertEquals(0.625f, steps[12].xNorm, 0.001f) // Exit App OK
         assertEquals(0.562f, steps[12].yNorm, 0.001f)
+    }
+
+    @Test
+    fun resolveSmartStepTarget_findsExactNamedElements_andWaitsForDashboardTransition() {
+        // 1. Search Icon step must WAIT while still on Clone Master Dashboard (never tap Dashboard QR icon)
+        val dashboardNodes = listOf(
+            fakeNode(text = "Clone Master", bounds = ScreenBounds(80, 120, 420, 200)),
+            fakeNode(text = "1", bounds = ScreenBounds(60, 620, 120, 680)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(150, 720, 340, 780)),
+            fakeNode(text = "", desc = "Add", className = "android.widget.ImageButton", bounds = ScreenBounds(820, 1980, 980, 2140))
+        )
+        val waitResolution = AccessibilityNodeHelper.resolveSmartStepTarget(
+            stepTitle = "Tap Search Icon (Page 3)",
+            actionType = ManualStepType.TAP,
+            inputText = "",
+            targetAppName = "WIN379",
+            packageHint = "com.win379.app",
+            fallbackX = 885f,
+            fallbackY = 187f,
+            nodes = dashboardNodes,
+            screenWidth = 1080,
+            screenHeight = 2400
+        )
+        assertNull(waitResolution.node)
+        assertTrue(waitResolution.shouldWaitMore)
+
+        // 2. Once on App Picker, resolves Search icon cleanly even if shifted slightly
+        val pickerNodes = listOf(
+            fakeNode(text = "Clone Master", bounds = ScreenBounds(180, 140, 560, 220), clickable = false),
+            fakeNode(text = "", desc = "Search", className = "android.widget.ImageView", bounds = ScreenBounds(850, 155, 930, 235)),
+            fakeNode(text = "WhatsApp", bounds = ScreenBounds(180, 520, 420, 580)),
+            fakeNode(text = "com.whatsapp", bounds = ScreenBounds(180, 580, 480, 630)),
+            fakeNode(text = "org.telegram.messenger", bounds = ScreenBounds(180, 820, 560, 870))
+        )
+        val searchRes = AccessibilityNodeHelper.resolveSmartStepTarget(
+            stepTitle = "Tap Search Icon (Page 3)",
+            actionType = ManualStepType.TAP,
+            inputText = "",
+            targetAppName = "WIN379",
+            packageHint = "com.win379.app",
+            fallbackX = 885f,
+            fallbackY = 187f,
+            nodes = pickerNodes,
+            screenWidth = 1080,
+            screenHeight = 2400
+        )
+        assertNotNull(searchRes.node)
+        assertEquals(890, searchRes.node?.bounds?.centerX())
+
+        // 3. Resolves custom user-named step by label (e.g. "Click Verify Now")
+        val customScreenNodes = listOf(
+            fakeNode(text = "Welcome", bounds = ScreenBounds(100, 300, 500, 380)),
+            fakeNode(text = "Verify Now", bounds = ScreenBounds(240, 1280, 840, 1400)),
+            fakeNode(text = "Cancel", bounds = ScreenBounds(240, 1480, 840, 1580))
+        )
+        val customRes = AccessibilityNodeHelper.resolveSmartStepTarget(
+            stepTitle = "Click Verify Now",
+            actionType = ManualStepType.TAP,
+            inputText = "",
+            targetAppName = "WIN379",
+            packageHint = "com.win379.app",
+            fallbackX = 540f,
+            fallbackY = 1200f,
+            nodes = customScreenNodes,
+            screenWidth = 1080,
+            screenHeight = 2400
+        )
+        assertNotNull(customRes.node)
+        assertEquals("Verify Now", customRes.node?.text)
+        assertEquals(1340, customRes.node?.bounds?.centerY())
+
+        // 4. Resolves Cashback X even when popup X is near right edge (x = 93%, y = 12%)
+        val cashbackNodes = listOf(
+            fakeNode(text = "First Deposit", bounds = ScreenBounds(180, 260, 520, 340)),
+            fakeNode(text = "100% Cashback", bounds = ScreenBounds(180, 420, 820, 560)),
+            fakeNode(text = "", className = "android.widget.ImageView", bounds = ScreenBounds(970, 260, 1040, 330)),
+            fakeNode(text = "Deposit", bounds = ScreenBounds(260, 1800, 820, 1920))
+        )
+        val cashbackCloseRes = AccessibilityNodeHelper.resolveSmartStepTarget(
+            stepTitle = "Close 100% Cashback X (Page 8)",
+            actionType = ManualStepType.TAP,
+            inputText = "",
+            targetAppName = "WIN379",
+            packageHint = "com.win379.app",
+            fallbackX = 1004f,
+            fallbackY = 288f,
+            nodes = cashbackNodes,
+            screenWidth = 1080,
+            screenHeight = 2400
+        )
+        assertNotNull(cashbackCloseRes.node)
+        assertEquals(1005, cashbackCloseRes.node?.bounds?.centerX())
+        assertEquals(295, cashbackCloseRes.node?.bounds?.centerY())
     }
 }
