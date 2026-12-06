@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import kotlin.math.abs
 
 data class ScreenBounds(
     val left: Int,
@@ -41,10 +42,12 @@ data class NodeSnapshot(
 object AccessibilityNodeHelper {
 
     private val countdownRegex = Regex(
-        """(?:reward\s*in|close\s*in|skip\s*in|in)?\s*(\d{1,2})\s*(?:seconds?|secs?|s)\b""",
+        """(?:reward\s*in|close\s*in|skip\s*in|ad\s*ends\s*in|in)?\s*(\d{1,2})\s*(?:seconds?|secs?|s)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val pureNumberRegex = Regex("""^\d{1,2}$""")
     private val currencyRegex = Regex("""(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+    private val plainDecimalBalanceRegex = Regex("""^\d{1,6}(?:\.\d{1,2})?$""")
 
     fun collectScreenNodes(service: AccessibilityService): List<NodeSnapshot> {
         val result = mutableListOf<NodeSnapshot>()
@@ -141,17 +144,13 @@ object AccessibilityNodeHelper {
         return bestNode
     }
 
-    /**
-     * Finds genuine close/skip/dismiss icons without falsely matching words containing the letter "x"
-     * (like "FlyX", "1000x", or "EXPANDED") or top-bar notification bells.
-     */
     fun findCloseIconNode(
         nodes: List<NodeSnapshot>,
         screenWidth: Int,
         screenHeight: Int,
         isAdScreen: Boolean = false
     ): NodeSnapshot? {
-        val multiCharKeywords = listOf("close", "dismiss", "cancel", "skip", ">>", "no thanks")
+        val multiCharKeywords = listOf("close", "dismiss", "cancel", "skip", ">>", "no thanks", "continue to app")
         val exactCloseGlyphs = setOf("x", "×", "✕", "✖", "╳")
         val minY = if (isAdScreen) 0f else screenHeight * 0.085f
 
@@ -195,7 +194,6 @@ object AccessibilityNodeHelper {
 
         if (bestMatch != null) return bestMatch
 
-        // Heuristic fallback for unlabeled icon close buttons in the popup/ad top-right corner
         return nodes.firstOrNull { node ->
             val cy = node.bounds.centerY().toFloat()
             val cx = node.bounds.centerX().toFloat()
@@ -209,9 +207,6 @@ object AccessibilityNodeHelper {
         }
     }
 
-    /**
-     * Locates the green circular '+' FAB in Clone Master's bottom-right corner.
-     */
     fun findCloneMasterPlusFab(
         nodes: List<NodeSnapshot>,
         screenWidth: Int,
@@ -234,9 +229,6 @@ object AccessibilityNodeHelper {
         }.minByOrNull { it.bounds.width() }
     }
 
-    /**
-     * Locates the top-right magnifying glass Search icon on Clone Master's App Picker screen.
-     */
     fun findAppPickerSearchIcon(
         nodes: List<NodeSnapshot>,
         screenWidth: Int,
@@ -261,6 +253,18 @@ object AccessibilityNodeHelper {
         }.minByOrNull { it.bounds.left }
     }
 
+    fun isOnCloneMasterDashboard(
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): Boolean {
+        val hasTitle = nodes.any {
+            it.text.startsWith("Clone M", ignoreCase = true) && it.bounds.centerY() < screenHeight * 0.15f
+        }
+        val hasPlusFab = findCloneMasterPlusFab(nodes, screenWidth, screenHeight) != null
+        return (hasTitle || hasPlusFab) && !isOnCloneMasterAppPicker(nodes)
+    }
+
     fun isOnCloneMasterAppPicker(nodes: List<NodeSnapshot>): Boolean {
         val hasPackageRows = nodes.count {
             it.text.startsWith("com.", ignoreCase = true) ||
@@ -269,6 +273,85 @@ object AccessibilityNodeHelper {
         val hasHotHeader = nodes.any { it.text.equals("HOT", ignoreCase = true) }
         val hasSearchField = nodes.any { it.isEditable && it.bounds.centerY() < 400 }
         return hasPackageRows || hasHotHeader || hasSearchField
+    }
+
+    /**
+     * Reads Clone Master's green numbered badges (1, 2, ..., 7, 8) and returns the highest visible clone number.
+     */
+    fun extractHighestCloneNumber(
+        nodes: List<NodeSnapshot>,
+        targetAppName: String,
+        screenWidth: Int,
+        screenHeight: Int
+    ): Int {
+        val badgeNumbers = nodes.mapNotNull { node ->
+            val t = node.text.trim()
+            val inLeftBadgeCol = node.bounds.centerX() < screenWidth * 0.25f &&
+                node.bounds.centerY() > screenHeight * 0.22f &&
+                node.bounds.centerY() < screenHeight * 0.90f
+            if (inLeftBadgeCol && pureNumberRegex.matches(t)) t.toIntOrNull() else null
+        }
+        val maxBadge = badgeNumbers.maxOrNull() ?: 0
+        val cardCount = nodes.count {
+            it.combinedLabel.equals(targetAppName, ignoreCase = true) &&
+                !it.isEditable &&
+                it.bounds.centerY() > screenHeight * 0.25f &&
+                it.bounds.centerX() < screenWidth * 0.80f
+        }
+        return maxOf(maxBadge, cardCount)
+    }
+
+    /**
+     * Finds the clone card matching the noted cloneNumber (e.g. #8), or falls back to the newest card.
+     */
+    fun findCloneCardByNumber(
+        nodes: List<NodeSnapshot>,
+        targetAppName: String,
+        cloneNumber: Int,
+        screenWidth: Int,
+        screenHeight: Int
+    ): NodeSnapshot? {
+        val badgeNode = nodes.firstOrNull { node ->
+            node.text.trim() == cloneNumber.toString() &&
+                node.bounds.centerX() < screenWidth * 0.25f &&
+                node.bounds.centerY() > screenHeight * 0.22f
+        }
+
+        val cloneCards = nodes.filter {
+            it.combinedLabel.contains(targetAppName, ignoreCase = true) &&
+                !it.isEditable &&
+                it.bounds.centerY() > screenHeight * 0.25f &&
+                it.bounds.centerX() < screenWidth * 0.80f
+        }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+
+        if (badgeNode != null && cloneCards.isNotEmpty()) {
+            val matchedByRow = cloneCards.minByOrNull { card ->
+                abs(card.bounds.centerY() - badgeNode.bounds.centerY())
+            }
+            if (matchedByRow != null &&
+                abs(matchedByRow.bounds.centerY() - badgeNode.bounds.centerY()) < screenHeight * 0.16f
+            ) {
+                return matchedByRow
+            }
+        }
+        return cloneCards.lastOrNull() ?: badgeNode
+    }
+
+    fun isOnTargetAppHomeScreen(nodes: List<NodeSnapshot>): Boolean {
+        return screenContainsAnyKeyword(
+            nodes,
+            listOf(
+                "Sign In / Sign Up",
+                "First Deposit",
+                "100% Cashback",
+                "7 Day Gifts",
+                "Deposit Amount",
+                "All Game",
+                "Get ₹200",
+                "Earn Money",
+                "WIN379.COM"
+            )
+        ) != null
     }
 
     fun screenContainsAnyKeyword(nodes: List<NodeSnapshot>, keywords: List<String>): String? {
@@ -285,7 +368,7 @@ object AccessibilityNodeHelper {
         return null
     }
 
-    fun extractAdCountdownSeconds(nodes: List<NodeSnapshot>): Int? {
+    fun extractAdCountdownSeconds(nodes: List<NodeSnapshot>, screenHeight: Int = 2400): Int? {
         for (node in nodes) {
             val label = node.combinedLabel
             if (label.isBlank()) continue
@@ -296,11 +379,32 @@ object AccessibilityNodeHelper {
                     return secs
                 }
             }
+            // Also detect standalone top-corner countdown numbers like "7" or "5" during ads
+            if (node.bounds.centerY() < screenHeight * 0.14f && pureNumberRegex.matches(label)) {
+                val secs = label.toIntOrNull()
+                if (secs != null && secs in 1..45) {
+                    return secs
+                }
+            }
         }
         return null
     }
 
-    fun detectAdScreen(nodes: List<NodeSnapshot>, activePackage: String): Boolean {
+    /**
+     * Accurately distinguishes full-screen interstitial/video ads from Clone Master's small top banner
+     * and from the target app's native UI.
+     */
+    fun detectAdScreen(
+        nodes: List<NodeSnapshot>,
+        activePackage: String,
+        screenWidth: Int = 1080,
+        screenHeight: Int = 2400
+    ): Boolean {
+        // Never mistake Clone Master dashboard/picker or target app screens for a full-screen ad
+        if (isOnCloneMasterDashboard(nodes, screenWidth, screenHeight)) return false
+        if (isOnCloneMasterAppPicker(nodes)) return false
+        if (isOnTargetAppHomeScreen(nodes)) return false
+
         val lowerPkg = activePackage.lowercase()
         if (lowerPkg.contains("ads") ||
             lowerPkg.contains("applovin") ||
@@ -309,20 +413,48 @@ object AccessibilityNodeHelper {
             lowerPkg.contains("pangle") ||
             lowerPkg.contains("vungle") ||
             lowerPkg.contains("mbridge") ||
-            lowerPkg.contains("ironsource")
+            lowerPkg.contains("ironsource") ||
+            lowerPkg.contains("adcolony") ||
+            lowerPkg.contains("inmobi") ||
+            lowerPkg.contains("startapp") ||
+            lowerPkg.contains("fyber") ||
+            lowerPkg.contains("chartboost")
         ) {
             return true
         }
-        if (extractAdCountdownSeconds(nodes) != null) return true
 
-        val hasGooglePlay = nodes.any { it.combinedLabel.contains("Google Play", ignoreCase = true) }
-        val hasOpenOrInstall = nodes.any {
-            it.combinedLabel.equals("Open", ignoreCase = true) ||
-                it.combinedLabel.equals("Install", ignoreCase = true)
+        if (extractAdCountdownSeconds(nodes, screenHeight) != null) return true
+
+        val explicitAdSignals = listOf(
+            "Reward in",
+            "Skip Ad",
+            "Skip video",
+            "Close Ad",
+            "AdChoices",
+            "Continue to app",
+            "No thanks"
+        )
+        if (screenContainsAnyKeyword(nodes, explicitAdSignals) != null) return true
+
+        val hasGooglePlayOrSponsored = nodes.any {
+            it.combinedLabel.contains("Google Play", ignoreCase = true) ||
+                it.combinedLabel.contains("Sponsored", ignoreCase = true)
         }
-        if (hasGooglePlay && hasOpenOrInstall) return true
+        val hasCta = nodes.any {
+            val l = it.combinedLabel
+            l.equals("Open", ignoreCase = true) ||
+                l.equals("Install", ignoreCase = true) ||
+                l.equals("Download", ignoreCase = true) ||
+                l.equals("Learn More", ignoreCase = true)
+        }
+        if (hasGooglePlayOrSponsored && hasCta) return true
 
-        return screenContainsAnyKeyword(nodes, listOf("Reward in", "Skip video", "Close Ad")) != null
+        // Top-right/top-left 'Skip' or '>>' button on an interstitial overlay
+        return nodes.any { node ->
+            val l = node.combinedLabel
+            node.bounds.centerY() < screenHeight * 0.16f &&
+                (l.equals("Skip", ignoreCase = true) || l.equals(">>", ignoreCase = true))
+        }
     }
 
     fun extractPrimaryBalance(nodes: List<NodeSnapshot>): Pair<String, Double?> {
@@ -339,6 +471,53 @@ object AccessibilityNodeHelper {
             }
         }
         return "" to null
+    }
+
+    /**
+     * Finds the refresh icon right next to the wallet amount/balance in the top header.
+     */
+    fun findRefreshButtonNearBalance(
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int,
+        screenHeight: Int
+    ): NodeSnapshot? {
+        val explicit = findBestMatchingNode(
+            nodes = nodes,
+            keywords = listOf("refresh", "reload", "sync", "btn_refresh", "iv_refresh"),
+            clickablePreferred = true
+        )
+        if (explicit != null && explicit.bounds.centerY() < screenHeight * 0.45f) {
+            return explicit
+        }
+
+        val balanceNode = nodes.firstOrNull { node ->
+            val label = node.combinedLabel
+            node.bounds.centerY() < screenHeight * 0.40f &&
+                (currencyRegex.containsMatchIn(label) || plainDecimalBalanceRegex.matches(label))
+        } ?: return null
+
+        return nodes.filter { node ->
+            node != balanceNode &&
+                node.bounds.width() in 20..160 &&
+                node.bounds.height() in 20..160 &&
+                abs(node.bounds.centerY() - balanceNode.bounds.centerY()) <= screenHeight * 0.06f &&
+                node.bounds.centerX() in (balanceNode.bounds.left - 60)..(balanceNode.bounds.right + (screenWidth * 0.20f).toInt()) &&
+                (node.isClickable || node.className.contains("Image", ignoreCase = true))
+        }.minByOrNull { abs(it.bounds.centerX() - balanceNode.bounds.right) }
+    }
+
+    fun findQuitConfirmButton(nodes: List<NodeSnapshot>): NodeSnapshot? {
+        val hasQuitPrompt = screenContainsAnyKeyword(
+            nodes,
+            listOf("Quit", "Exit", "Leave", "Sure", "Close app", "exit app", "want to exit")
+        ) != null
+        if (!hasQuitPrompt) return null
+
+        return findBestMatchingNode(
+            nodes = nodes,
+            keywords = listOf("OK", "Confirm", "Yes", "Exit", "Quit", "Sure"),
+            clickablePreferred = true
+        )
     }
 
     suspend fun tapNodeOrPoint(
@@ -363,7 +542,7 @@ object AccessibilityNodeHelper {
         val safeX = x.coerceAtLeast(1f)
         val safeY = y.coerceAtLeast(1f)
         val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 40L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 25L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
         return suspendCancellableCoroutine { cont ->
@@ -392,7 +571,7 @@ object AccessibilityNodeHelper {
         startY: Float,
         endX: Float,
         endY: Float,
-        durationMs: Long = 240L
+        durationMs: Long = 160L
     ): Boolean {
         val path = Path().apply {
             moveTo(startX.coerceAtLeast(1f), startY.coerceAtLeast(1f))

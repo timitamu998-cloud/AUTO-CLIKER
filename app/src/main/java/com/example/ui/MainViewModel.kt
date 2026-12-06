@@ -168,10 +168,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCloneCount(count: Int) {
-        val clamped = count.coerceIn(1, 5)
+        val clamped = count.coerceIn(1, 20)
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(cloneCount = clamped) }
-            automationRepo.syncSevenDayGrid(settings.value.targetCloneAppName, clamped)
+            automationRepo.syncSevenDayGrid(settings.value.targetCloneAppName, clamped.coerceAtMost(5))
+        }
+    }
+
+    fun toggleContinuousCloneLoop(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(continuousCloneLoop = enabled) }
         }
     }
 
@@ -218,6 +224,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleAutoRefreshBalance(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(autoRefreshBalanceEnabled = enabled) }
+        }
+    }
+
+    fun toggleAutoExitAfterClaim(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(autoExitAppAfterClaim = enabled) }
+        }
+    }
+
     fun toggleFloatingController(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(showFloatingController = enabled) }
@@ -232,7 +250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateStepDelayMs(delayMs: Long) {
         viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(stepDelayMs = delayMs.coerceIn(250L, 4000L)) }
+            settingsRepo.updateSettings { it.copy(stepDelayMs = delayMs.coerceIn(120L, 2500L)) }
         }
     }
 

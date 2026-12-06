@@ -184,11 +184,11 @@ fun SevenDayTrackerScreen(
                         }
                     }
 
-                    Row(
+                    LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        dayRecords.forEach { record ->
+                        items(dayRecords, key = { "${day}_${it.cloneIndex}" }) { record ->
                             val isVerified = record.status == BonusClaimStatus.CLAIMED_VERIFIED
                             Surface(
                                 shape = MaterialTheme.shapes.small,
@@ -198,7 +198,7 @@ fun SevenDayTrackerScreen(
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                 },
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .width(128.dp)
                                     .clickable {
                                         onToggleManualVerification(day, record.cloneIndex, !isVerified)
                                     }

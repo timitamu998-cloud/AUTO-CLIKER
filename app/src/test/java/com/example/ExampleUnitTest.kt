@@ -4,6 +4,7 @@ import com.example.automation.AccessibilityNodeHelper
 import com.example.automation.NodeSnapshot
 import com.example.automation.ScreenBounds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -54,17 +55,31 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun detectAdScreen_identifiesTradingOctaAd() {
-        val nodes = listOf(
+    fun detectAdScreen_identifiesTradingOctaAd_andIgnoresCloneMasterBanner() {
+        val adNodes = listOf(
             fakeNode(text = "Reward in 7 seconds"),
             fakeNode(text = "Google Play"),
             fakeNode(text = "Open")
         )
-        assertTrue(AccessibilityNodeHelper.detectAdScreen(nodes, "com.google.android.gms.ads"))
+        assertTrue(AccessibilityNodeHelper.detectAdScreen(adNodes, "com.google.android.gms.ads"))
+
+        val cloneMasterNodes = listOf(
+            fakeNode(text = "Clone Master", bounds = ScreenBounds(180, 120, 500, 190)),
+            fakeNode(text = "CoinDCX", bounds = ScreenBounds(80, 260, 260, 320)),
+            fakeNode(text = "1", bounds = ScreenBounds(60, 620, 120, 680)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(160, 740, 340, 800)),
+            fakeNode(
+                text = "",
+                className = "android.widget.ImageButton",
+                bounds = ScreenBounds(820, 1980, 980, 2140),
+                clickable = true
+            )
+        )
+        assertFalse(AccessibilityNodeHelper.detectAdScreen(cloneMasterNodes, "com.clone.master", 1080, 2400))
     }
 
     @Test
-    fun findCloseIconNode_findsTopRightDismissButton() {
+    fun findCloseIconNode_findsTopRightDismissButton_andIgnoresFlyX() {
         val nodes = listOf(
             fakeNode(text = "First Deposit"),
             fakeNode(
@@ -74,55 +89,60 @@ class ExampleUnitTest {
                 bounds = ScreenBounds(960, 240, 1030, 310)
             )
         )
-        val matched = AccessibilityNodeHelper.findCloseIconNode(nodes, 1080, 2400)
-        assertNotNull(matched)
-    }
+        assertNotNull(AccessibilityNodeHelper.findCloseIconNode(nodes, 1080, 2400))
 
-    @Test
-    fun findCloseIconNode_ignoresFlyXAndTopBellHeader() {
-        val nodes = listOf(
+        val trapNodes = listOf(
             fakeNode(text = "First Deposit", bounds = ScreenBounds(150, 300, 600, 380)),
             fakeNode(text = "FlyX", bounds = ScreenBounds(500, 1300, 700, 1380)),
             fakeNode(text = "1000x", bounds = ScreenBounds(780, 1500, 960, 1580)),
             fakeNode(
                 text = "",
                 className = "android.widget.ImageView",
-                bounds = ScreenBounds(940, 80, 1020, 150) // top header bell inside y < 0.085*h
+                bounds = ScreenBounds(940, 80, 1020, 150)
             )
         )
-        val matched = AccessibilityNodeHelper.findCloseIconNode(nodes, 1080, 2400, isAdScreen = false)
-        assertNull(matched)
+        assertNull(AccessibilityNodeHelper.findCloseIconNode(trapNodes, 1080, 2400, isAdScreen = false))
     }
 
     @Test
-    fun findCloneMasterPlusFab_findsBottomRightFab() {
+    fun extractHighestCloneNumber_andFindCloneCardByNumber() {
         val nodes = listOf(
-            fakeNode(text = "WIN379", bounds = ScreenBounds(150, 450, 500, 520), editable = true),
-            fakeNode(
-                text = "",
-                className = "android.widget.ImageButton",
-                bounds = ScreenBounds(820, 1980, 980, 2140),
-                clickable = true
-            )
+            fakeNode(text = "7", bounds = ScreenBounds(60, 620, 120, 680)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 720, 340, 780)),
+            fakeNode(text = "8", bounds = ScreenBounds(60, 1100, 120, 1160)),
+            fakeNode(text = "WIN379", bounds = ScreenBounds(140, 1200, 340, 1260))
         )
-        val fab = AccessibilityNodeHelper.findCloneMasterPlusFab(nodes, 1080, 2400)
-        assertNotNull(fab)
-        assertEquals(900, fab?.bounds?.centerX())
+        assertEquals(8, AccessibilityNodeHelper.extractHighestCloneNumber(nodes, "WIN379", 1080, 2400))
+        val card8 = AccessibilityNodeHelper.findCloneCardByNumber(nodes, "WIN379", 8, 1080, 2400)
+        assertNotNull(card8)
+        assertEquals(1230, card8?.bounds?.centerY())
     }
 
     @Test
-    fun findAppPickerSearchIcon_findsTopRightMagnifier() {
+    fun findRefreshButtonNearBalance_findsAdjacentIcon() {
         val nodes = listOf(
-            fakeNode(text = "Clone Master", bounds = ScreenBounds(180, 140, 550, 220)),
+            fakeNode(text = "₹3.00", bounds = ScreenBounds(200, 420, 340, 480)),
             fakeNode(
                 text = "",
-                desc = "Search",
                 className = "android.widget.ImageView",
-                bounds = ScreenBounds(830, 140, 940, 240),
+                bounds = ScreenBounds(360, 420, 420, 480),
                 clickable = true
             )
         )
-        val search = AccessibilityNodeHelper.findAppPickerSearchIcon(nodes, 1080, 2400)
-        assertNotNull(search)
+        val refresh = AccessibilityNodeHelper.findRefreshButtonNearBalance(nodes, 1080, 2400)
+        assertNotNull(refresh)
+        assertEquals(390, refresh?.bounds?.centerX())
+    }
+
+    @Test
+    fun findQuitConfirmButton_detectsExitPopupOk() {
+        val nodes = listOf(
+            fakeNode(text = "Are you sure you want to exit?"),
+            fakeNode(text = "Cancel", bounds = ScreenBounds(200, 1300, 440, 1400)),
+            fakeNode(text = "OK", bounds = ScreenBounds(620, 1300, 860, 1400))
+        )
+        val ok = AccessibilityNodeHelper.findQuitConfirmButton(nodes)
+        assertNotNull(ok)
+        assertEquals("OK", ok?.text)
     }
 }

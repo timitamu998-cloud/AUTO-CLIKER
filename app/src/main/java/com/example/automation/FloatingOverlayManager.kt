@@ -161,11 +161,12 @@ class FloatingOverlayManager(
     }
 
     fun updateController(state: EngineRuntimeState) {
+        val cloneLabel = if (state.notedCloneNumber > 0) "#${state.notedCloneNumber}" else "C${state.currentCloneIndex}/${state.totalClones}"
         val label = when {
-            state.isPaused -> "Paused • C${state.currentCloneIndex}/${state.totalClones}"
+            state.isPaused -> "Paused • $cloneLabel"
             state.isRunning && state.adCountdownRemainingSec > 0 ->
-                "Ad ${state.adCountdownRemainingSec}s • C${state.currentCloneIndex}/${state.totalClones}"
-            state.isRunning -> "C${state.currentCloneIndex}/${state.totalClones} • ${shortPhaseLabel(state.phase)}"
+                "Ad ${state.adCountdownRemainingSec}s • $cloneLabel"
+            state.isRunning -> "$cloneLabel • ${shortPhaseLabel(state.phase)}"
             else -> "TapFlow • Ready"
         }
         statusTextView?.text = label
@@ -336,13 +337,15 @@ class FloatingOverlayManager(
         EnginePhase.IDLE -> "Idle"
         EnginePhase.LAUNCHING_APP -> "Opening"
         EnginePhase.CLONING_SETUP -> "Cloning"
-        EnginePhase.OPENING_CLONE -> "Clone"
-        EnginePhase.DISMISSING_POPUP -> "Close Popup"
+        EnginePhase.OPENING_CLONE -> "Open Clone"
+        EnginePhase.DISMISSING_POPUP -> "Close X"
         EnginePhase.GUEST_SIGNUP -> "Guest Sign"
         EnginePhase.WATCHING_AD -> "Ad Wait"
         EnginePhase.SKIPPING_AD -> "Skip Ad"
-        EnginePhase.CLAIMING_BONUS -> "Claiming"
-        EnginePhase.VERIFYING_BONUS -> "Verifying"
+        EnginePhase.CLAIMING_BONUS -> "Claim"
+        EnginePhase.REFRESHING_BALANCE -> "Refresh ₹"
+        EnginePhase.VERIFYING_BONUS -> "Verify"
+        EnginePhase.EXITING_APP -> "Exit App"
         EnginePhase.PAUSED -> "Paused"
         EnginePhase.COMPLETED -> "Done"
         EnginePhase.ERROR -> "Error"

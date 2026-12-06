@@ -92,7 +92,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Active automation polls fresh accessibility node trees directly for fast response.
+        // Active automation polls fresh accessibility node trees directly for maximum speed.
     }
 
     override fun onInterrupt() {
@@ -115,14 +115,15 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         automationJob = serviceScope.launch {
             val settings = settingsRepository.getSettingsOnce()
             val rules = automationRepository.getEnabledRulesOnce()
-            val totalClones = settings.cloneCount.coerceIn(1, 5)
-            val paceMs = settings.stepDelayMs.coerceIn(250L, 4000L)
+            val totalClones = settings.cloneCount.coerceIn(1, 20)
+            val paceMs = settings.stepDelayMs.coerceIn(120L, 2500L)
 
             ServiceStateBridge.updateState {
                 it.copy(
                     isRunning = true,
                     isPaused = false,
                     currentCloneIndex = 1,
+                    notedCloneNumber = 0,
                     totalClones = totalClones,
                     currentDay = settings.activeDay,
                     phase = EnginePhase.LAUNCHING_APP
@@ -136,6 +137,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     "Clone Master"
                 }
 
+                // Step 1: Open Clone Master (or configured app)
                 val opened = openAppByNameOrHomeLabel(
                     appName = launchLabel,
                     packageHint = if (settings.customLaunchAppEnabled) settings.launchPackageHint else ""
@@ -150,8 +152,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     return@launch
                 }
 
-                // Wait quickly until the launched app's window appears
-                waitForScreenReady(maxWaitMs = 2500L, excludePackage = packageName)
+                waitForAppWindow(maxWaitMs = 1800L, excludePackage = packageName)
 
                 if (singleStepOnly) {
                     finishRun(EnginePhase.COMPLETED)
@@ -171,70 +172,61 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     settings.oneTimeCloneSetupEnabled &&
                     !settings.clonesAlreadyCreated
 
-                for (cloneIdx in 1..totalClones) {
+                var lastNotedCloneNumber = 0
+                var iteration = 1
+
+                while (settings.continuousCloneLoop || iteration <= totalClones) {
+                    val currentSettings = settingsRepository.getSettingsOnce()
+                    val stepPace = currentSettings.stepDelayMs.coerceIn(120L, 2500L)
+
                     ServiceStateBridge.updateState {
                         it.copy(
-                            currentCloneIndex = cloneIdx,
+                            currentCloneIndex = iteration,
+                            totalClones = if (currentSettings.continuousCloneLoop) iteration else totalClones,
                             phase = if (shouldCreateNewClones) EnginePhase.CLONING_SETUP else EnginePhase.OPENING_CLONE
                         )
                     }
 
+                    var activeCloneNumber = iteration
                     if (isCloneMasterMode) {
                         if (shouldCreateNewClones) {
-                            val createdAndOpened = createAndOpenCloneInCloneMaster(
+                            // Steps 2-6: Tap '+', Search app, Tap app to clone, Note new clone # (e.g. 7 -> 8), Open it
+                            activeCloneNumber = createNoteAndOpenClone(
                                 targetAppName = targetAppName,
-                                cloneIdx = cloneIdx,
-                                paceMs = paceMs
+                                previousNotedNumber = lastNotedCloneNumber,
+                                paceMs = stepPace
                             )
-                            if (!createdAndOpened) {
-                                ServiceStateBridge.appendLog(
-                                    EnginePhase.CLONING_SETUP,
-                                    "Clone #$cloneIdx creation/open fallback active",
-                                    isSuccess = false
-                                )
-                            }
+                            lastNotedCloneNumber = activeCloneNumber
                         } else {
-                            val cloneOpened = openCloneCardInCloneMaster(
+                            openCloneCardByNumberOrIndex(
                                 targetAppName = targetAppName,
-                                cloneIndex = cloneIdx,
+                                targetNumber = iteration,
                                 openNewest = false,
-                                paceMs = paceMs
+                                paceMs = stepPace
                             )
-                            if (!cloneOpened) {
-                                ServiceStateBridge.appendLog(
-                                    EnginePhase.OPENING_CLONE,
-                                    "Clone #$cloneIdx for '$targetAppName' not visible; checking active window",
-                                    isSuccess = false
-                                )
-                            }
                         }
-                        waitRespectingPause(paceMs + 450L)
                     }
 
-                    runInAppWorkflowForClone(
-                        cloneIndex = cloneIdx,
+                    // Steps 6-12: Analyze & skip launch ad -> Guest Sign-Up -> Close 100% Cashback ->
+                    // Claim 7-Day Gift -> OK -> Refresh Amount -> Back & Quit OK
+                    runInAppTurboWorkflow(
+                        cloneIndex = activeCloneNumber,
                         targetAppName = targetAppName,
-                        settings = settings,
+                        settings = currentSettings,
                         rules = rules
                     )
 
-                    if (cloneIdx < totalClones && isCloneMasterMode) {
-                        ServiceStateBridge.appendLog(
-                            EnginePhase.LAUNCHING_APP,
-                            "Returning to $launchLabel for Clone #${cloneIdx + 1}"
-                        )
-                        openAppByNameOrHomeLabel(launchLabel, settings.launchPackageHint)
-                        waitForScreenReady(maxWaitMs = 2200L, excludePackage = packageName)
+                    // Ensure we are back in Clone Master for the next clone (#8 -> #9...)
+                    val willContinue = currentSettings.continuousCloneLoop || iteration < totalClones
+                    if (willContinue && isCloneMasterMode) {
+                        ensureBackInCloneMaster(launchLabel, currentSettings.launchPackageHint, stepPace)
                     }
-                }
-
-                if (shouldCreateNewClones) {
-                    settingsRepository.updateSettings { it.copy(clonesAlreadyCreated = true) }
+                    iteration++
                 }
 
                 ServiceStateBridge.appendLog(
                     EnginePhase.COMPLETED,
-                    "Completed Day ${settings.activeDay} automation across $totalClones clones"
+                    "Completed Day ${settings.activeDay} turbo run ($totalClones clones)"
                 )
                 finishRun(EnginePhase.COMPLETED)
             } catch (_: kotlinx.coroutines.CancellationException) {
@@ -261,7 +253,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
             it.copy(
                 isPaused = isPausedFlag,
                 phase = if (isPausedFlag) EnginePhase.PAUSED else it.phase,
-                statusDetail = if (isPausedFlag) "Automation paused" else "Resumed automation"
+                statusDetail = if (isPausedFlag) "Paused" else "Resumed"
             )
         }
     }
@@ -317,16 +309,12 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
             }
             if (launchIntent != null) {
                 startActivity(launchIntent)
-                ServiceStateBridge.appendLog(
-                    EnginePhase.LAUNCHING_APP,
-                    "Opened ${candidate.appName}"
-                )
                 return true
             }
         }
 
         performGlobalAction(GLOBAL_ACTION_HOME)
-        waitRespectingPause(550L)
+        waitRespectingPause(350L)
 
         val (w, h) = getScreenDimensions()
         for (attempt in 0..2) {
@@ -343,42 +331,37 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     fallbackX = matchedIcon.bounds.centerX().toFloat(),
                     fallbackY = matchedIcon.bounds.centerY().toFloat()
                 )
-                if (tapped) {
-                    ServiceStateBridge.appendLog(EnginePhase.LAUNCHING_APP, "Tapped icon '$appName'")
-                    return true
-                }
+                if (tapped) return true
             }
             if (attempt < 2) {
                 AccessibilityNodeHelper.performSwipe(this, w * 0.85f, h * 0.5f, w * 0.15f, h * 0.5f)
-                waitRespectingPause(450L)
+                waitRespectingPause(300L)
             }
         }
         return false
     }
 
     /**
-     * Exact Clone Master workflow:
-     * 1. On Clone Master Dashboard -> tap bottom-right green '+' FAB (never the top search bar!).
-     * 2. Wait for App Picker list to load.
-     * 3. Tap top-right magnifying glass Search icon.
-     * 4. Type targetAppName into search field.
-     * 5. Tap matching target app row below header.
-     * 6. Wait for clone creation & open the newly created clone.
+     * Steps 2-6 at max speed:
+     * - Notes highest existing clone # on Clone Master dashboard (e.g. 7)
+     * - Immediately taps '+' FAB
+     * - Immediately taps Search icon & inputs targetAppName
+     * - Immediately taps target app row to create clone
+     * - Notes new clone # (e.g. 8) and opens it right away
      */
-    private suspend fun createAndOpenCloneInCloneMaster(
+    private suspend fun createNoteAndOpenClone(
         targetAppName: String,
-        cloneIdx: Int,
+        previousNotedNumber: Int,
         paceMs: Long
-    ): Boolean {
+    ): Int {
         val (w, h) = getScreenDimensions()
-        ServiceStateBridge.appendLog(
-            EnginePhase.CLONING_SETUP,
-            "Creating Clone #$cloneIdx for '$targetAppName' via + button"
-        )
-
         var nodes = AccessibilityNodeHelper.collectScreenNodes(this)
 
-        // Step A: If on Clone Master Dashboard, tap bottom-right '+' circular FAB
+        // Note existing highest clone number before creating a new one
+        val existingHighest = AccessibilityNodeHelper.extractHighestCloneNumber(nodes, targetAppName, w, h)
+        val expectedNewNumber = maxOf(existingHighest, previousNotedNumber) + 1
+
+        // Step 2: Immediately tap '+' FAB on Clone Master Dashboard
         if (!AccessibilityNodeHelper.isOnCloneMasterAppPicker(nodes)) {
             val plusFab = AccessibilityNodeHelper.findCloneMasterPlusFab(nodes, w, h)
             AccessibilityNodeHelper.tapNodeOrPoint(
@@ -388,55 +371,42 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 fallbackY = h * 0.870f
             )
 
-            // Smart-poll until App Picker loads
-            var loaded = false
-            for (tick in 0..14) {
-                waitRespectingPause(250L)
+            // Fast poll (120ms) until App Picker appears
+            for (tick in 0..20) {
+                waitRespectingPause(120L)
                 nodes = AccessibilityNodeHelper.collectScreenNodes(this)
                 if (AccessibilityNodeHelper.isOnCloneMasterAppPicker(nodes) ||
                     AccessibilityNodeHelper.findAppPickerSearchIcon(nodes, w, h) != null
                 ) {
-                    loaded = true
                     break
                 }
             }
-            if (!loaded) {
-                // Retry tapping '+' FAB once if Clone Master was still animating
-                AccessibilityNodeHelper.performTapAt(this, w * 0.833f, h * 0.870f)
-                waitRespectingPause(750L)
-                nodes = AccessibilityNodeHelper.collectScreenNodes(this)
-            }
         }
 
-        // Step B: On App Picker screen, tap top-right Search icon
-        val searchIcon = AccessibilityNodeHelper.findAppPickerSearchIcon(nodes, w, h)
+        // Step 3: Immediately tap top-right Search icon & search targetAppName
         if (!nodes.any { it.isEditable && it.bounds.centerY() < h * 0.16f }) {
+            val searchIcon = AccessibilityNodeHelper.findAppPickerSearchIcon(nodes, w, h)
             AccessibilityNodeHelper.tapNodeOrPoint(
                 service = this,
                 node = searchIcon,
                 fallbackX = w * 0.82f,
                 fallbackY = h * 0.08f
             )
-            waitRespectingPause(350L)
+            waitRespectingPause(180L)
         }
 
-        // Step C: Find editable search box and input targetAppName
         var searchBox: NodeSnapshot? = null
-        for (tick in 0..8) {
+        for (tick in 0..10) {
             nodes = AccessibilityNodeHelper.collectScreenNodes(this)
             searchBox = nodes.firstOrNull { it.isEditable && it.bounds.centerY() < h * 0.22f }
             if (searchBox != null) break
-            waitRespectingPause(200L)
+            waitRespectingPause(100L)
         }
 
         if (searchBox != null) {
             AccessibilityNodeHelper.setNodeText(searchBox, targetAppName)
-            waitRespectingPause(450L)
-            nodes = AccessibilityNodeHelper.collectScreenNodes(this)
         } else {
-            // If search input didn't open, scroll app list up to locate target app
-            var swipes = 0
-            while (swipes < 4) {
+            for (swipe in 0..3) {
                 val found = AccessibilityNodeHelper.findBestMatchingNode(
                     nodes = nodes,
                     keywords = listOf(targetAppName),
@@ -446,15 +416,15 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 )
                 if (found != null) break
                 AccessibilityNodeHelper.performSwipe(this, w * 0.5f, h * 0.78f, w * 0.5f, h * 0.25f)
-                waitRespectingPause(350L)
+                waitRespectingPause(200L)
                 nodes = AccessibilityNodeHelper.collectScreenNodes(this)
-                swipes++
             }
         }
 
-        // Step D: Poll for filtered target row below header (exclude the search box!)
+        // Step 4: Tap target app row as soon as it appears
         var targetRow: NodeSnapshot? = null
-        for (tick in 0..8) {
+        for (tick in 0..14) {
+            waitRespectingPause(110L)
             nodes = AccessibilityNodeHelper.collectScreenNodes(this)
             targetRow = AccessibilityNodeHelper.findBestMatchingNode(
                 nodes = nodes,
@@ -464,34 +434,47 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 excludeEditable = true
             )
             if (targetRow != null) break
-            waitRespectingPause(220L)
         }
 
         if (targetRow == null) {
             ServiceStateBridge.appendLog(
                 EnginePhase.CLONING_SETUP,
-                "Could not find '$targetAppName' in Clone Master search",
+                "Could not find '$targetAppName' after search",
                 isSuccess = false
             )
-            return false
+            return expectedNewNumber
         }
 
-        // Tap the app row to clone it
         AccessibilityNodeHelper.tapNodeOrPoint(
             service = this,
             node = targetRow,
             fallbackX = targetRow.bounds.centerX().toFloat(),
             fallbackY = targetRow.bounds.centerY().toFloat()
         )
-        ServiceStateBridge.appendLog(
-            EnginePhase.CLONING_SETUP,
-            "Selected '$targetAppName' for Clone #$cloneIdx"
-        )
 
-        // Step E: Handle any confirmation dialog ("Clone" / "Create" / "OK") or auto-return to dashboard
-        for (tick in 0..10) {
-            waitRespectingPause(300L)
+        // Step 5: Handle optional confirmation dialog & wait for Clone Master Dashboard (or direct launch)
+        for (tick in 0..16) {
+            waitRespectingPause(160L)
             nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
+
+            if (AccessibilityNodeHelper.isOnTargetAppHomeScreen(nodes) ||
+                AccessibilityNodeHelper.detectAdScreen(nodes, activePkg, w, h)
+            ) {
+                ServiceStateBridge.updateState { it.copy(notedCloneNumber = expectedNewNumber) }
+                ServiceStateBridge.appendLog(
+                    EnginePhase.OPENING_CLONE,
+                    "Noted Clone #$expectedNewNumber — already launching"
+                )
+                return expectedNewNumber
+            }
+
+            if (!AccessibilityNodeHelper.isOnCloneMasterAppPicker(nodes) &&
+                AccessibilityNodeHelper.isOnCloneMasterDashboard(nodes, w, h)
+            ) {
+                break
+            }
+
             val confirmBtn = AccessibilityNodeHelper.findBestMatchingNode(
                 nodes = nodes,
                 keywords = listOf("Clone", "Create", "Install", "OK", "Confirm"),
@@ -505,98 +488,99 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     fallbackX = confirmBtn.bounds.centerX().toFloat(),
                     fallbackY = confirmBtn.bounds.centerY().toFloat()
                 )
-                waitRespectingPause(500L)
-                continue
-            }
-
-            // Check if Clone Master already returned to Dashboard or launched the clone directly
-            val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
-            if (!AccessibilityNodeHelper.isOnCloneMasterAppPicker(nodes)) {
-                if (activePkg.contains("win", ignoreCase = true) ||
-                    AccessibilityNodeHelper.screenContainsAnyKeyword(
-                        nodes,
-                        listOf("First Deposit", "100% Cashback", "Sign In / Sign Up", "7 Day Gifts")
-                    ) != null
-                ) {
-                    return true
-                }
-                if (AccessibilityNodeHelper.findCloneMasterPlusFab(nodes, w, h) != null) {
-                    break
-                }
             }
         }
 
-        // Step F: Open the newly created clone card from Clone Master dashboard
-        return openCloneCardInCloneMaster(
+        // Read actual highest clone number now visible on Clone Master Dashboard
+        nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+        val actualHighest = AccessibilityNodeHelper.extractHighestCloneNumber(nodes, targetAppName, w, h)
+        val notedNumber = maxOf(expectedNewNumber, actualHighest)
+        ServiceStateBridge.updateState { it.copy(notedCloneNumber = notedNumber) }
+        ServiceStateBridge.appendLog(
+            EnginePhase.OPENING_CLONE,
+            "Noted Clone #$notedNumber — opening immediately"
+        )
+
+        // Step 6: Immediately tap Clone #notedNumber card (scrolling down if list is long e.g. #8)
+        openCloneCardByNumberOrIndex(
             targetAppName = targetAppName,
-            cloneIndex = cloneIdx,
+            targetNumber = notedNumber,
             openNewest = true,
             paceMs = paceMs
         )
+        return notedNumber
     }
 
-    private suspend fun openCloneCardInCloneMaster(
+    private suspend fun openCloneCardByNumberOrIndex(
         targetAppName: String,
-        cloneIndex: Int,
+        targetNumber: Int,
         openNewest: Boolean,
         paceMs: Long
     ): Boolean {
         val (w, h) = getScreenDimensions()
-        val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
 
-        // Exclude top search bar (y <= 0.26 * h) and '...' menu (x >= 0.80 * w)
-        val cloneCards = nodes.filter {
-            it.combinedLabel.contains(targetAppName, ignoreCase = true) &&
-                !it.isEditable &&
-                it.bounds.centerY() > h * 0.26f &&
-                it.bounds.centerX() < w * 0.80f
-        }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+        for (scrollTry in 0..3) {
+            val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            val picked = if (openNewest) {
+                AccessibilityNodeHelper.findCloneCardByNumber(nodes, targetAppName, targetNumber, w, h)
+            } else {
+                val cards = nodes.filter {
+                    it.combinedLabel.contains(targetAppName, ignoreCase = true) &&
+                        !it.isEditable &&
+                        it.bounds.centerY() > h * 0.25f &&
+                        it.bounds.centerX() < w * 0.80f
+                }.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+                cards.getOrNull(targetNumber - 1) ?: cards.firstOrNull()
+            }
 
-        val picked = if (openNewest) {
-            cloneCards.lastOrNull()
-        } else {
-            cloneCards.getOrNull(cloneIndex - 1) ?: cloneCards.firstOrNull()
-        }
-
-        if (picked != null) {
-            val tapped = AccessibilityNodeHelper.tapNodeOrPoint(
-                service = this,
-                node = picked,
-                fallbackX = picked.bounds.centerX().toFloat(),
-                fallbackY = picked.bounds.centerY().toFloat()
-            )
-            if (tapped) {
-                ServiceStateBridge.appendLog(
-                    EnginePhase.OPENING_CLONE,
-                    "Opening Clone #$cloneIndex of '$targetAppName'"
+            if (picked != null) {
+                AccessibilityNodeHelper.tapNodeOrPoint(
+                    service = this,
+                    node = picked,
+                    fallbackX = picked.bounds.centerX().toFloat(),
+                    fallbackY = picked.bounds.centerY().toFloat()
                 )
-                waitRespectingPause(paceMs)
+                waitRespectingPause(minOf(paceMs, 250L))
                 return true
+            }
+
+            if (scrollTry < 3) {
+                AccessibilityNodeHelper.performSwipe(this, w * 0.5f, h * 0.78f, w * 0.5f, h * 0.30f)
+                waitRespectingPause(180L)
             }
         }
         return false
     }
 
-    private suspend fun runInAppWorkflowForClone(
+    /**
+     * Steps 6-12 inside the opened clone at maximum speed:
+     * 6. Analyze & skip launch ad immediately if present
+     * 8. Guest Sign-Up (Sign In / Sign Up -> Guest)
+     * 9. Close 100% Cashback popup with X
+     * 10. Claim 7 Day Gifts popup
+     * 11. Tap OK & tap Refresh button next to amount + verify updated balance
+     * 12. Press Back -> Quit OK -> exit cleanly
+     */
+    private suspend fun runInAppTurboWorkflow(
         cloneIndex: Int,
         targetAppName: String,
         settings: AutomationSettings,
         rules: List<AutomationRuleEntity>
     ) {
         val (w, h) = getScreenDimensions()
-        val paceMs = settings.stepDelayMs.coerceIn(250L, 4000L)
+        val paceMs = settings.stepDelayMs.coerceIn(120L, 2500L)
         val popupKeywords = settings.popupKeywords.split(",").map { it.trim() }.filter { it.isNotEmpty() }
 
         var preClaimBalanceText = ""
         var preClaimBalanceNum: Double? = null
-        var claimedAttempted = false
-        var verifiedAdded = false
         var guestSignedUp = false
+        var claimedAttempted = false
         var popupDismissRetries = 0
-        var openedBonusTabOnce = false
+        var emptyCycles = 0
 
-        for (cycle in 1..14) {
-            waitRespectingPause(if (cycle == 1) paceMs + 400L else paceMs)
+        // Up to 26 fast polling cycles
+        for (cycle in 1..26) {
+            waitRespectingPause(if (cycle == 1) 350L else paceMs)
             val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
             val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
 
@@ -606,32 +590,53 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 preClaimBalanceNum = balNum
             }
 
-            // 1. Smart Ad Detection & Multi-Click Skipping
-            if (settings.smartAdSkipEnabled && AccessibilityNodeHelper.detectAdScreen(nodes, activePkg)) {
-                handleAdScreen(settings)
-                continue
-            }
+            // Step 6: Proper Ad Analyzing & Skipping
+            if (settings.smartAdSkipEnabled) {
+                val isAd = AccessibilityNodeHelper.detectAdScreen(nodes, activePkg, w, h)
+                // Also detect silent/loading interstitial right after opening clone (no WIN379 or Clone Master UI yet)
+                val isUnknownFullScreenAfterLaunch = cycle <= 5 &&
+                    nodes.isNotEmpty() &&
+                    !AccessibilityNodeHelper.isOnCloneMasterDashboard(nodes, w, h) &&
+                    !AccessibilityNodeHelper.isOnTargetAppHomeScreen(nodes) &&
+                    nodes.size <= 8
 
-            // 2. Dismiss Unwanted Popups FIRST if Cashback / First Deposit is blocking screen
+                if (isAd || isUnknownFullScreenAfterLaunch) {
+                    if (isAd) {
+                        handleAdScreenTurbo(settings)
+                        emptyCycles = 0
+                        continue
+                    } else {
+                        // Wait briefly (250ms) to see if ad UI or WIN379 loads
+                        waitRespectingPause(250L)
+                        emptyCycles++
+                        if (emptyCycles >= 4) {
+                            // Try top-right close corner once in case it's an unlabeled canvas ad
+                            AccessibilityNodeHelper.performTapAt(this, w * settings.adSkipTopRightX, h * settings.adSkipTopRightY)
+                            emptyCycles = 0
+                        }
+                        continue
+                    }
+                }
+            }
+            emptyCycles = 0
+
+            // Step 9: Close 100% Cashback / First Deposit popup via Cross (X)
             if (settings.dismissPopupsEnabled) {
                 val popupMatch = AccessibilityNodeHelper.screenContainsAnyKeyword(nodes, popupKeywords)
                 if (popupMatch != null) {
                     ServiceStateBridge.appendLog(
                         EnginePhase.DISMISSING_POPUP,
-                        "Clone #$cloneIndex: Closing popup ($popupMatch) [try ${popupDismissRetries + 1}]"
+                        "Clone #$cloneIndex: Closing $popupMatch popup"
                     )
-                    val dismissed = dismissPopupWithRetry(nodes, w, h, settings, popupDismissRetries)
-                    popupDismissRetries++
-                    if (dismissed) {
-                        popupDismissRetries = 0
-                    }
+                    val closed = dismissPopupTurbo(nodes, w, h, settings, popupDismissRetries)
+                    popupDismissRetries = if (closed) 0 else popupDismissRetries + 1
                     continue
                 } else {
                     popupDismissRetries = 0
                 }
             }
 
-            // 3. Guest Account Sign-Up (Sign In / Sign Up -> Guest)
+            // Step 8: Guest Sign-Up (Sign In / Sign Up -> Guest)
             if (settings.guestSignUpEnabled && !guestSignedUp) {
                 val signInNode = AccessibilityNodeHelper.findBestMatchingNode(
                     nodes = nodes,
@@ -642,7 +647,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 if (signInNode != null) {
                     ServiceStateBridge.appendLog(
                         EnginePhase.GUEST_SIGNUP,
-                        "Clone #$cloneIndex: Opening Sign In / Sign Up"
+                        "Clone #$cloneIndex: Tapping Sign In / Sign Up"
                     )
                     AccessibilityNodeHelper.tapNodeOrPoint(
                         service = this,
@@ -651,10 +656,9 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                         fallbackY = h * settings.signInButtonY
                     )
 
-                    // Smart poll for Guest button instead of blind long wait
                     var guestNode: NodeSnapshot? = null
-                    for (tick in 0..8) {
-                        waitRespectingPause(280L)
+                    for (tick in 0..12) {
+                        waitRespectingPause(130L)
                         val authNodes = AccessibilityNodeHelper.collectScreenNodes(this)
                         guestNode = AccessibilityNodeHelper.findBestMatchingNode(
                             nodes = authNodes,
@@ -673,14 +677,14 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     guestSignedUp = true
                     ServiceStateBridge.appendLog(
                         EnginePhase.GUEST_SIGNUP,
-                        "Clone #$cloneIndex: Selected Guest Sign-Up"
+                        "Clone #$cloneIndex: Guest Sign-Up tapped"
                     )
-                    waitRespectingPause(paceMs + 350L)
+                    waitRespectingPause(paceMs + 150L)
                     continue
                 }
             }
 
-            // 4. 7-Day Gifts / Daily Bonus Claim & Verification
+            // Step 10: 7 Day Gifts popup -> Claim!
             if (settings.dailyBonusClaimEnabled && !claimedAttempted) {
                 val hasSevenDayGift = AccessibilityNodeHelper.screenContainsAnyKeyword(
                     nodes,
@@ -696,7 +700,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 if (hasSevenDayGift || claimNode != null) {
                     ServiceStateBridge.appendLog(
                         EnginePhase.CLAIMING_BONUS,
-                        "Clone #$cloneIndex: Tapping Claim for Day ${settings.activeDay} bonus"
+                        "Clone #$cloneIndex: Claiming Day ${settings.activeDay} gift"
                     )
                     AccessibilityNodeHelper.tapNodeOrPoint(
                         service = this,
@@ -705,52 +709,27 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                         fallbackY = h * settings.claimButtonY
                     )
                     claimedAttempted = true
-                    waitRespectingPause(1000L)
 
-                    val postNodes = AccessibilityNodeHelper.collectScreenNodes(this)
-                    val postPkg = postNodes.firstOrNull()?.packageName.orEmpty()
-                    if (settings.smartAdSkipEnabled && AccessibilityNodeHelper.detectAdScreen(postNodes, postPkg)) {
-                        handleAdScreen(settings)
-                    }
-
-                    verifiedAdded = verifyBonusAdded(
+                    // Step 11: Tap OK on confirmation + Refresh amount + Verify!
+                    handlePostClaimOkAndRefresh(
                         cloneIndex = cloneIndex,
                         targetAppName = targetAppName,
-                        dayNumber = settings.activeDay,
+                        settings = settings,
                         preBalanceText = preClaimBalanceText,
                         preBalanceNum = preClaimBalanceNum
                     )
-                    if (verifiedAdded) break
-                    continue
+
+                    // Step 12: Immediately exit cloned app via Back + Quit OK
+                    if (settings.autoExitAppAfterClaim) {
+                        exitClonedAppCleanly(settings, w, h)
+                    }
+                    return
                 }
             }
 
-            // 5. Try custom user-defined Smart Rules
             if (tryExecuteCustomRules(rules, nodes, w, h)) {
                 continue
             }
-
-            // 6. Open Promotion / Get ₹200 / Bonus tab once if 7-Day Gift modal didn't auto-appear
-            if (settings.dailyBonusClaimEnabled && !claimedAttempted && !openedBonusTabOnce) {
-                val bonusTab = AccessibilityNodeHelper.findBestMatchingNode(
-                    nodes = nodes,
-                    keywords = listOf("Get ₹200", "Promotion", "Bonus", "Gifts", "Activity"),
-                    clickablePreferred = true
-                )
-                if (bonusTab != null) {
-                    openedBonusTabOnce = true
-                    AccessibilityNodeHelper.tapNodeOrPoint(
-                        service = this,
-                        node = bonusTab,
-                        fallbackX = bonusTab.bounds.centerX().toFloat(),
-                        fallbackY = bonusTab.bounds.centerY().toFloat()
-                    )
-                    waitRespectingPause(paceMs + 300L)
-                    continue
-                }
-            }
-
-            if (claimedAttempted) break
         }
 
         if (!claimedAttempted) {
@@ -764,16 +743,165 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 postBalance = preClaimBalanceText,
                 verifiedAdded = false
             )
+            if (settings.autoExitAppAfterClaim) {
+                exitClonedAppCleanly(settings, w, h)
+            }
         }
     }
 
     /**
-     * Dismisses blocking popups like 'First Deposit 100% Cashback' reliably:
-     * Attempt 0: exact close node (without false 'x' substring matches) or calibrated popupCloseX/Y.
-     * Attempt 1: direct tap on calibrated popupCloseX/Y (0.933, 0.120).
-     * Attempt 2: secondary top-right modal corner (0.910, 0.132) / gift close (0.89, 0.25) / Back.
+     * Step 11: After clicking Claim:
+     * 1. Handles any rewarded ad if triggered.
+     * 2. Taps OK on reward confirmation popup.
+     * 3. Taps Refresh button right next to amount balance.
+     * 4. Verifies updated amount in Room DB.
      */
-    private suspend fun dismissPopupWithRetry(
+    private suspend fun handlePostClaimOkAndRefresh(
+        cloneIndex: Int,
+        targetAppName: String,
+        settings: AutomationSettings,
+        preBalanceText: String,
+        preBalanceNum: Double?
+    ) {
+        val (w, h) = getScreenDimensions()
+
+        // Quick poll for either OK dialog or Ad screen
+        for (tick in 0..10) {
+            waitRespectingPause(160L)
+            val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
+
+            if (settings.smartAdSkipEnabled && AccessibilityNodeHelper.detectAdScreen(nodes, activePkg, w, h)) {
+                handleAdScreenTurbo(settings)
+                continue
+            }
+
+            val okNode = AccessibilityNodeHelper.findBestMatchingNode(
+                nodes = nodes,
+                keywords = listOf("OK", "Confirm", "Got it", "Collect", "Sure"),
+                clickablePreferred = true,
+                minTopY = (h * 0.35f).toInt()
+            )
+            if (okNode != null) {
+                ServiceStateBridge.appendLog(EnginePhase.CLAIMING_BONUS, "Clone #$cloneIndex: Tapping OK after claim")
+                AccessibilityNodeHelper.tapNodeOrPoint(
+                    service = this,
+                    node = okNode,
+                    fallbackX = w * settings.claimOkX,
+                    fallbackY = h * settings.claimOkY
+                )
+                waitRespectingPause(220L)
+                break
+            }
+
+            // If 7 Day Gifts popup already closed without needing OK, proceed to Refresh
+            val giftStillOpen = AccessibilityNodeHelper.screenContainsAnyKeyword(nodes, listOf("7 Day Gifts")) != null
+            if (!giftStillOpen && tick >= 3) {
+                break
+            }
+        }
+
+        // Tap Refresh icon right next to the amount
+        if (settings.autoRefreshBalanceEnabled) {
+            ServiceStateBridge.updateState { it.copy(phase = EnginePhase.REFRESHING_BALANCE) }
+            val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            val refreshNode = AccessibilityNodeHelper.findRefreshButtonNearBalance(nodes, w, h)
+            ServiceStateBridge.appendLog(EnginePhase.REFRESHING_BALANCE, "Clone #$cloneIndex: Refreshing amount")
+            AccessibilityNodeHelper.tapNodeOrPoint(
+                service = this,
+                node = refreshNode,
+                fallbackX = w * settings.refreshBalanceX,
+                fallbackY = h * settings.refreshBalanceY
+            )
+            waitRespectingPause(350L)
+        }
+
+        // Verify updated balance
+        ServiceStateBridge.updateState { it.copy(phase = EnginePhase.VERIFYING_BONUS) }
+        val postNodes = AccessibilityNodeHelper.collectScreenNodes(this)
+        val (postBalanceText, postBalanceNum) = AccessibilityNodeHelper.extractPrimaryBalance(postNodes)
+        val confirmationKeyword = AccessibilityNodeHelper.screenContainsAnyKeyword(
+            postNodes,
+            listOf("Claimed", "Success", "Congratulations", "Received", "Tomorrow", "Added")
+        )
+        val balanceIncreased = preBalanceNum != null && postBalanceNum != null && postBalanceNum > preBalanceNum
+        val giftClosed = AccessibilityNodeHelper.screenContainsAnyKeyword(postNodes, listOf("7 Day Gifts")) == null
+        val verified = balanceIncreased || confirmationKeyword != null || giftClosed
+
+        val msg = when {
+            balanceIncreased -> "Verified! $preBalanceText → $postBalanceText"
+            postBalanceText.isNotBlank() -> "Refreshed balance: $postBalanceText"
+            else -> "Gift claimed & refreshed"
+        }
+
+        ServiceStateBridge.updateState {
+            it.copy(lastVerifiedBalance = postBalanceText.ifBlank { preBalanceText })
+        }
+        ServiceStateBridge.appendLog(EnginePhase.VERIFYING_BONUS, "Clone #$cloneIndex: $msg", verified)
+
+        automationRepository.recordBonusResult(
+            dayNumber = settings.activeDay,
+            cloneIndex = cloneIndex,
+            targetAppName = targetAppName,
+            status = if (verified) BonusClaimStatus.CLAIMED_VERIFIED else BonusClaimStatus.CLAIMED_UNVERIFIED,
+            rewardText = AutomationRepository.expectedRewardHint(settings.activeDay),
+            preBalance = preBalanceText,
+            postBalance = postBalanceText,
+            verifiedAdded = verified
+        )
+    }
+
+    /**
+     * Step 12: Immediately exit cloned app via Back arrow and confirm Quit popup with OK.
+     */
+    private suspend fun exitClonedAppCleanly(
+        settings: AutomationSettings,
+        screenW: Int,
+        screenH: Int
+    ) {
+        ServiceStateBridge.appendLog(EnginePhase.EXITING_APP, "Exiting cloned app via Back + Quit OK")
+        for (attempt in 1..3) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            waitRespectingPause(220L)
+
+            val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            val quitOk = AccessibilityNodeHelper.findQuitConfirmButton(nodes)
+            if (quitOk != null) {
+                AccessibilityNodeHelper.tapNodeOrPoint(
+                    service = this,
+                    node = quitOk,
+                    fallbackX = screenW * settings.quitOkX,
+                    fallbackY = screenH * settings.quitOkY
+                )
+                waitRespectingPause(250L)
+                return
+            }
+
+            if (AccessibilityNodeHelper.isOnCloneMasterDashboard(nodes, screenW, screenH)) {
+                return
+            }
+        }
+    }
+
+    private suspend fun ensureBackInCloneMaster(
+        launchAppName: String,
+        packageHint: String,
+        paceMs: Long
+    ) {
+        val (w, h) = getScreenDimensions()
+        val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+        if (AccessibilityNodeHelper.isOnCloneMasterDashboard(nodes, w, h)) return
+
+        openAppByNameOrHomeLabel(launchAppName, packageHint)
+        for (tick in 0..12) {
+            waitRespectingPause(130L)
+            val check = AccessibilityNodeHelper.collectScreenNodes(this)
+            if (AccessibilityNodeHelper.isOnCloneMasterDashboard(check, w, h)) return
+        }
+        waitRespectingPause(minOf(paceMs, 250L))
+    }
+
+    private suspend fun dismissPopupTurbo(
         nodes: List<NodeSnapshot>,
         screenW: Int,
         screenH: Int,
@@ -801,7 +929,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
             }
             else -> {
                 AccessibilityNodeHelper.performTapAt(this, screenW * 0.910f, screenH * 0.132f)
-                waitRespectingPause(250L)
+                waitRespectingPause(150L)
                 val checkNodes = AccessibilityNodeHelper.collectScreenNodes(this)
                 if (AccessibilityNodeHelper.screenContainsAnyKeyword(checkNodes, popupKeywords) != null) {
                     AccessibilityNodeHelper.performTapAt(
@@ -813,45 +941,56 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
             }
         }
 
-        waitRespectingPause(420L)
+        waitRespectingPause(220L)
         val afterNodes = AccessibilityNodeHelper.collectScreenNodes(this)
-        val stillVisible = AccessibilityNodeHelper.screenContainsAnyKeyword(afterNodes, popupKeywords) != null
-        if (!stillVisible) {
-            ServiceStateBridge.appendLog(EnginePhase.DISMISSING_POPUP, "Popup closed cleanly")
-        }
-        return !stillVisible
+        return AccessibilityNodeHelper.screenContainsAnyKeyword(afterNodes, popupKeywords) == null
     }
 
-    private suspend fun handleAdScreen(settings: AutomationSettings) {
+    private suspend fun handleAdScreenTurbo(settings: AutomationSettings) {
         val (w, h) = getScreenDimensions()
         var nodes = AccessibilityNodeHelper.collectScreenNodes(this)
-        val detectedSeconds = AccessibilityNodeHelper.extractAdCountdownSeconds(nodes)
-        val waitTotal = (detectedSeconds ?: settings.minAdWaitSeconds).coerceIn(3, 45) + 1
+        val detectedSeconds = AccessibilityNodeHelper.extractAdCountdownSeconds(nodes, h)
+        val maxWaitSec = (detectedSeconds ?: settings.minAdWaitSeconds).coerceIn(2, 45)
 
         ServiceStateBridge.appendLog(
             EnginePhase.WATCHING_AD,
-            "Ad detected — waiting ${waitTotal}s compulsory timer"
+            "Ad detected — watching (${maxWaitSec}s timer)"
         )
 
-        for (remaining in waitTotal downTo 1) {
+        var elapsedMs = 0L
+        val maxWaitMs = (maxWaitSec + 1) * 1000L
+        while (elapsedMs < maxWaitMs) {
+            val remainingSec = ((maxWaitMs - elapsedMs) / 1000L).toInt().coerceAtLeast(1)
             ServiceStateBridge.updateState {
                 it.copy(
                     phase = EnginePhase.WATCHING_AD,
-                    adCountdownRemainingSec = remaining,
-                    statusDetail = "Watching compulsory ad (${remaining}s)"
+                    adCountdownRemainingSec = remainingSec,
+                    statusDetail = "Ad timer (${remainingSec}s)"
                 )
             }
-            waitRespectingPause(1000L)
 
-            if (remaining <= 2) {
-                nodes = AccessibilityNodeHelper.collectScreenNodes(this)
-                val skipNow = AccessibilityNodeHelper.findBestMatchingNode(
-                    nodes,
-                    listOf("Skip", ">>", "Close Ad"),
-                    clickablePreferred = true
-                )
-                if (skipNow != null) break
+            nodes = AccessibilityNodeHelper.collectScreenNodes(this)
+            val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
+            // Exit ad wait immediately if ad closed itself or target app already appeared
+            if (AccessibilityNodeHelper.isOnTargetAppHomeScreen(nodes) ||
+                (!AccessibilityNodeHelper.detectAdScreen(nodes, activePkg, w, h) && elapsedMs >= 1000L)
+            ) {
+                ServiceStateBridge.updateState { it.copy(adCountdownRemainingSec = 0) }
+                return
             }
+
+            // If Skip / >> / Close Ad button is already clickable before timer ends, tap it immediately!
+            val earlySkip = AccessibilityNodeHelper.findBestMatchingNode(
+                nodes = nodes,
+                keywords = listOf("Skip Ad", "Skip video", "Skip", ">>", "Close Ad", "Continue to app"),
+                clickablePreferred = true
+            )
+            if (earlySkip != null && elapsedMs >= 1500L) {
+                break
+            }
+
+            waitRespectingPause(300L)
+            elapsedMs += 300L
         }
 
         ServiceStateBridge.updateState { it.copy(adCountdownRemainingSec = 0) }
@@ -860,68 +999,22 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         for (attempt in 1..maxAttempts) {
             nodes = AccessibilityNodeHelper.collectScreenNodes(this)
             val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
-            if (!AccessibilityNodeHelper.detectAdScreen(nodes, activePkg) && attempt > 1) {
-                ServiceStateBridge.appendLog(EnginePhase.SKIPPING_AD, "Ad skipped after ${attempt - 1} click(s)")
+            if (AccessibilityNodeHelper.isOnTargetAppHomeScreen(nodes) ||
+                (!AccessibilityNodeHelper.detectAdScreen(nodes, activePkg, w, h) && attempt > 1)
+            ) {
+                ServiceStateBridge.appendLog(EnginePhase.SKIPPING_AD, "Ad skipped in ${attempt - 1} click(s)")
                 return
             }
 
-            ServiceStateBridge.appendLog(EnginePhase.SKIPPING_AD, "Ad skip attempt $attempt/$maxAttempts")
+            ServiceStateBridge.appendLog(EnginePhase.SKIPPING_AD, "Ad skip click $attempt/$maxAttempts")
             val closeNode = AccessibilityNodeHelper.findCloseIconNode(nodes, w, h, isAdScreen = true)
             val useLeft = attempt == 2 && closeNode == null
             val fx = if (useLeft) w * settings.adSkipTopLeftX else w * settings.adSkipTopRightX
             val fy = if (useLeft) h * settings.adSkipTopLeftY else h * settings.adSkipTopRightY
 
             AccessibilityNodeHelper.tapNodeOrPoint(this, closeNode, fx, fy)
-            waitRespectingPause(1100L)
+            waitRespectingPause(450L)
         }
-    }
-
-    private suspend fun verifyBonusAdded(
-        cloneIndex: Int,
-        targetAppName: String,
-        dayNumber: Int,
-        preBalanceText: String,
-        preBalanceNum: Double?
-    ): Boolean {
-        ServiceStateBridge.updateState { it.copy(phase = EnginePhase.VERIFYING_BONUS) }
-        waitRespectingPause(850L)
-
-        val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
-        val (postBalanceText, postBalanceNum) = AccessibilityNodeHelper.extractPrimaryBalance(nodes)
-
-        val confirmationKeyword = AccessibilityNodeHelper.screenContainsAnyKeyword(
-            nodes,
-            listOf("Claimed", "Success", "Congratulations", "Received", "Tomorrow", "Added")
-        )
-        val balanceIncreased = preBalanceNum != null && postBalanceNum != null && postBalanceNum > preBalanceNum
-        val popupStillOpen = AccessibilityNodeHelper.screenContainsAnyKeyword(nodes, listOf("7 Day Gifts")) != null
-
-        val verified = balanceIncreased || confirmationKeyword != null || !popupStillOpen
-        val status = if (verified) BonusClaimStatus.CLAIMED_VERIFIED else BonusClaimStatus.CLAIMED_UNVERIFIED
-
-        val verificationMsg = when {
-            balanceIncreased -> "Bonus verified! Balance $preBalanceText → $postBalanceText"
-            confirmationKeyword != null -> "Bonus verified ($confirmationKeyword)"
-            !popupStillOpen -> "Claimed & gift popup completed"
-            else -> "Claim tapped; check wallet balance"
-        }
-
-        ServiceStateBridge.updateState {
-            it.copy(lastVerifiedBalance = postBalanceText.ifBlank { preBalanceText })
-        }
-        ServiceStateBridge.appendLog(EnginePhase.VERIFYING_BONUS, "Clone #$cloneIndex: $verificationMsg", verified)
-
-        automationRepository.recordBonusResult(
-            dayNumber = dayNumber,
-            cloneIndex = cloneIndex,
-            targetAppName = targetAppName,
-            status = status,
-            rewardText = AutomationRepository.expectedRewardHint(dayNumber),
-            preBalance = preBalanceText,
-            postBalance = postBalanceText,
-            verifiedAdded = verified
-        )
-        return verified
     }
 
     private suspend fun tryExecuteCustomRules(
@@ -949,7 +1042,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                         screenW * rule.fallbackX,
                         screenH * rule.fallbackY
                     )
-                    waitRespectingPause(350L)
+                    waitRespectingPause(220L)
                 }
                 ServiceStateBridge.appendLog(EnginePhase.CLAIMING_BONUS, "Executed rule '${rule.name}'")
                 return true
@@ -958,17 +1051,17 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         return false
     }
 
-    private suspend fun waitForScreenReady(maxWaitMs: Long, excludePackage: String) {
+    private suspend fun waitForAppWindow(maxWaitMs: Long, excludePackage: String) {
         var elapsed = 0L
         while (elapsed < maxWaitMs) {
             val nodes = AccessibilityNodeHelper.collectScreenNodes(this)
             val activePkg = nodes.firstOrNull()?.packageName.orEmpty()
             if (nodes.isNotEmpty() && activePkg.isNotBlank() && activePkg != excludePackage) {
-                waitRespectingPause(350L)
+                waitRespectingPause(160L)
                 return
             }
-            waitRespectingPause(220L)
-            elapsed += 220L
+            waitRespectingPause(120L)
+            elapsed += 120L
         }
     }
 
@@ -976,9 +1069,9 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         var remaining = durationMs
         while (remaining > 0) {
             while (isPausedFlag) {
-                delay(200L)
+                delay(120L)
             }
-            val step = minOf(remaining, 200L)
+            val step = minOf(remaining, 120L)
             delay(step)
             remaining -= step
         }

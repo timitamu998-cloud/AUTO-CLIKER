@@ -562,45 +562,38 @@ private fun WorkflowPipelineCard(
 
             PipelineStepRow(
                 icon = Icons.Rounded.Launch,
-                title = "1. Open '${settings.launchAppName}'",
-                subtitle = "Matches installed label or home screen icon",
+                title = "1. Open '${settings.launchAppName}' & Tap +",
+                subtitle = "Immediately taps + → searches '${settings.targetCloneAppName}' → notes clone #",
                 enabled = true,
-                active = runtimeState.phase == EnginePhase.LAUNCHING_APP
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.ContentCopy,
-                title = "2. One-Time Clone '${settings.targetCloneAppName}' (×${settings.cloneCount})",
-                subtitle = if (settings.clonesAlreadyCreated) "Already cloned — opening clones directly" else "Runs once inside Clone Master",
-                enabled = settings.oneTimeCloneSetupEnabled,
-                active = runtimeState.phase == EnginePhase.CLONING_SETUP || runtimeState.phase == EnginePhase.OPENING_CLONE
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.Close,
-                title = "3. Auto-Dismiss Unwanted Popups",
-                subtitle = "Closes First Deposit / Cashback banners via X",
-                enabled = settings.dismissPopupsEnabled,
-                active = runtimeState.phase == EnginePhase.DISMISSING_POPUP
-            )
-            PipelineStepRow(
-                icon = Icons.Rounded.PersonAdd,
-                title = "4. Guest Account Sign-Up",
-                subtitle = "Clicks Sign In / Sign Up → Guest",
-                enabled = settings.guestSignUpEnabled,
-                active = runtimeState.phase == EnginePhase.GUEST_SIGNUP
+                active = runtimeState.phase == EnginePhase.LAUNCHING_APP || runtimeState.phase == EnginePhase.CLONING_SETUP
             )
             PipelineStepRow(
                 icon = Icons.Rounded.AdsClick,
-                title = "5. Compulsory Ad Wait & Multi-Skip",
-                subtitle = "Waits timer (${settings.minAdWaitSeconds}s min) & clicks up to ${settings.maxAdSkipClicks}×",
+                title = "2. Open Clone & Analyze/Skip Ads",
+                subtitle = "Opens noted clone # & skips launch/reward ads (${settings.maxAdSkipClicks}× clicks)",
                 enabled = settings.smartAdSkipEnabled,
-                active = runtimeState.phase == EnginePhase.WATCHING_AD || runtimeState.phase == EnginePhase.SKIPPING_AD
+                active = runtimeState.phase == EnginePhase.OPENING_CLONE || runtimeState.phase == EnginePhase.WATCHING_AD || runtimeState.phase == EnginePhase.SKIPPING_AD
+            )
+            PipelineStepRow(
+                icon = Icons.Rounded.PersonAdd,
+                title = "3. Guest Sign-Up & Dismiss Cashback (X)",
+                subtitle = "Speedy Guest sign-in → closes 100% Cashback popup via X",
+                enabled = settings.guestSignUpEnabled || settings.dismissPopupsEnabled,
+                active = runtimeState.phase == EnginePhase.GUEST_SIGNUP || runtimeState.phase == EnginePhase.DISMISSING_POPUP
             )
             PipelineStepRow(
                 icon = Icons.Rounded.CardGiftcard,
-                title = "6. Claim 7-Day Gift & Verify Balance",
-                subtitle = "Claims Day ${settings.activeDay} reward & logs ₹ verification",
+                title = "4. Claim 7-Day Gift → OK → Refresh ₹",
+                subtitle = "Claims gift → taps OK → refreshes amount → verifies credit",
                 enabled = settings.dailyBonusClaimEnabled,
-                active = runtimeState.phase == EnginePhase.CLAIMING_BONUS || runtimeState.phase == EnginePhase.VERIFYING_BONUS
+                active = runtimeState.phase == EnginePhase.CLAIMING_BONUS || runtimeState.phase == EnginePhase.REFRESHING_BALANCE || runtimeState.phase == EnginePhase.VERIFYING_BONUS
+            )
+            PipelineStepRow(
+                icon = Icons.Rounded.Close,
+                title = "5. Exit App (Back + Quit OK) & Repeat",
+                subtitle = "Exits cleanly and creates next clone (#7 → #8...) at ${settings.stepDelayMs}ms speed",
+                enabled = settings.autoExitAppAfterClaim,
+                active = runtimeState.phase == EnginePhase.EXITING_APP
             )
         }
     }

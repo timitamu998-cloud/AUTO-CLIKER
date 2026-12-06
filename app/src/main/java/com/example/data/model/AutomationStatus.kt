@@ -10,7 +10,9 @@ enum class EnginePhase {
     WATCHING_AD,
     SKIPPING_AD,
     CLAIMING_BONUS,
+    REFRESHING_BALANCE,
     VERIFYING_BONUS,
+    EXITING_APP,
     PAUSED,
     COMPLETED,
     ERROR
@@ -21,6 +23,9 @@ enum class CalibrationTarget(val label: String) {
     SIGN_IN_BUTTON("Sign In / Sign Up"),
     GUEST_OPTION("Guest Account Button"),
     CLAIM_BUTTON("7-Day Gift Claim"),
+    CLAIM_OK("Claim OK Dialog"),
+    REFRESH_BALANCE("Amount Refresh Icon"),
+    QUIT_OK("Quit App OK Button"),
     AD_SKIP_TOP_RIGHT("Ad Skip (Top Right)"),
     AD_SKIP_TOP_LEFT("Ad Skip (Top Left)")
 }
@@ -39,6 +44,7 @@ data class EngineRuntimeState(
     val isPaused: Boolean = false,
     val phase: EnginePhase = EnginePhase.IDLE,
     val currentCloneIndex: Int = 1,
+    val notedCloneNumber: Int = 0,
     val totalClones: Int = 2,
     val currentDay: Int = 1,
     val adCountdownRemainingSec: Int = 0,

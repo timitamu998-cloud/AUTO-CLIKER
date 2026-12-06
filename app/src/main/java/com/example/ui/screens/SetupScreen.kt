@@ -76,12 +76,15 @@ fun SetupScreen(
     onTargetCloneAppNameChange: (String) -> Unit,
     onSelectTargetCloneApp: (AppLaunchCandidate) -> Unit,
     onCloneCountChange: (Int) -> Unit,
+    onToggleContinuousCloneLoop: (Boolean) -> Unit,
     onToggleOneTimeCloneSetup: (Boolean) -> Unit,
     onSetClonesAlreadyCreated: (Boolean) -> Unit,
     onToggleDismissPopups: (Boolean) -> Unit,
     onToggleGuestSignUp: (Boolean) -> Unit,
     onToggleSmartAdSkip: (Boolean) -> Unit,
     onToggleDailyBonusClaim: (Boolean) -> Unit,
+    onToggleAutoRefreshBalance: (Boolean) -> Unit,
+    onToggleAutoExitAfterClaim: (Boolean) -> Unit,
     onToggleFloatingController: (Boolean) -> Unit,
     onAdWaitSecondsChange: (Int) -> Unit,
     onMaxAdSkipClicksChange: (Int) -> Unit,
@@ -286,7 +289,7 @@ fun SetupScreen(
                             )
                             FilledTonalIconButton(
                                 onClick = { onCloneCountChange(settings.cloneCount + 1) },
-                                enabled = settings.cloneCount < 5,
+                                enabled = settings.cloneCount < 20,
                                 modifier = Modifier.testTag("increase_clone_count")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = "Increase clones")
@@ -295,16 +298,24 @@ fun SetupScreen(
                     }
 
                     SettingToggleRow(
-                        title = "One-Time Clone Setup",
-                        subtitle = "Creates clones once in Clone Master, then skips cloning on daily runs",
+                        title = "Continuous New Clone Loop",
+                        subtitle = "Keeps creating next clone (#7 → #8 → #9...) until Stop",
+                        checked = settings.continuousCloneLoop,
+                        onCheckedChange = onToggleContinuousCloneLoop,
+                        testTag = "toggle_continuous_clone_loop"
+                    )
+
+                    SettingToggleRow(
+                        title = "Auto-Create New Clones (+ Button)",
+                        subtitle = "Taps + → searches app → notes clone # → opens immediately",
                         checked = settings.oneTimeCloneSetupEnabled,
                         onCheckedChange = onToggleOneTimeCloneSetup,
                         testTag = "toggle_one_time_clone"
                     )
 
                     SettingToggleRow(
-                        title = "Clones Already Created",
-                        subtitle = if (settings.clonesAlreadyCreated) "ON: Skips cloning & claims daily bonus directly" else "OFF: Will clone on next run",
+                        title = "Use Existing Clones Only",
+                        subtitle = if (settings.clonesAlreadyCreated) "ON: Opens existing clones without pressing +" else "OFF: Creates fresh clone each cycle",
                         checked = settings.clonesAlreadyCreated,
                         onCheckedChange = onSetClonesAlreadyCreated,
                         testTag = "toggle_clones_already_created"
@@ -407,11 +418,27 @@ fun SetupScreen(
                     }
 
                     SettingToggleRow(
-                        title = "7-Day Gift Claim & Verify",
-                        subtitle = "Clicks Claim and verifies wallet balance increased",
+                        title = "7-Day Gift Claim & OK",
+                        subtitle = "Clicks Claim and taps OK on reward dialog",
                         checked = settings.dailyBonusClaimEnabled,
                         onCheckedChange = onToggleDailyBonusClaim,
                         testTag = "toggle_daily_bonus_claim"
+                    )
+
+                    SettingToggleRow(
+                        title = "Refresh Amount After Claim",
+                        subtitle = "Taps refresh icon next to ₹ balance to verify credit",
+                        checked = settings.autoRefreshBalanceEnabled,
+                        onCheckedChange = onToggleAutoRefreshBalance,
+                        testTag = "toggle_auto_refresh_balance"
+                    )
+
+                    SettingToggleRow(
+                        title = "Auto Exit App (Back → Quit OK)",
+                        subtitle = "Exits cloned app via Back + Quit OK before next clone",
+                        checked = settings.autoExitAppAfterClaim,
+                        onCheckedChange = onToggleAutoExitAfterClaim,
+                        testTag = "toggle_auto_exit_after_claim"
                     )
 
                     SettingToggleRow(
@@ -424,14 +451,14 @@ fun SetupScreen(
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Automation Speed (Step Delay): ${settings.stepDelayMs}ms",
+                            text = "Turbo Speed (Step Delay): ${settings.stepDelayMs}ms",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Slider(
                             value = settings.stepDelayMs.toFloat(),
                             onValueChange = { onStepDelayChange(it.roundToInt().toLong()) },
-                            valueRange = 250f..2500f
+                            valueRange = 120f..2000f
                         )
                     }
                 }
@@ -487,6 +514,27 @@ fun SetupScreen(
                         y = settings.claimButtonY,
                         enabled = isServiceConnected,
                         onCalibrate = { onCalibrateTarget(CalibrationTarget.CLAIM_BUTTON) }
+                    )
+                    CalibrationRow(
+                        label = "Claim OK Dialog",
+                        x = settings.claimOkX,
+                        y = settings.claimOkY,
+                        enabled = isServiceConnected,
+                        onCalibrate = { onCalibrateTarget(CalibrationTarget.CLAIM_OK) }
+                    )
+                    CalibrationRow(
+                        label = "Amount Refresh Icon",
+                        x = settings.refreshBalanceX,
+                        y = settings.refreshBalanceY,
+                        enabled = isServiceConnected,
+                        onCalibrate = { onCalibrateTarget(CalibrationTarget.REFRESH_BALANCE) }
+                    )
+                    CalibrationRow(
+                        label = "Quit App OK Button",
+                        x = settings.quitOkX,
+                        y = settings.quitOkY,
+                        enabled = isServiceConnected,
+                        onCalibrate = { onCalibrateTarget(CalibrationTarget.QUIT_OK) }
                     )
                     CalibrationRow(
                         label = "Ad Skip / Close (Top Right)",
