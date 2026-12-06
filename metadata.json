@@ -1,0 +1,6 @@
+{
+  "name": "TapFlow",
+  "description": "Intelligent Android auto-clicker with custom app launch, Clone Master 7-day bonus automation, popup dismissal, and smart ad skipping.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
