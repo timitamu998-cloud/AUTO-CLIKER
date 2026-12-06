@@ -41,6 +41,9 @@ data class NodeSnapshot(
 
 object AccessibilityNodeHelper {
 
+    @Volatile
+    var tapVisualListener: ((Float, Float) -> Unit)? = null
+
     private val countdownRegex = Regex(
         """(?:reward\s*in|close\s*in|skip\s*in|ad\s*ends\s*in|in)?\s*(\d{1,2})\s*(?:seconds?|secs?|s)\b""",
         RegexOption.IGNORE_CASE
@@ -460,6 +463,96 @@ object AccessibilityNodeHelper {
         ) != null
     }
 
+    fun findGuestButtonNode(
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int = 1080,
+        screenHeight: Int = 2400
+    ): NodeSnapshot? {
+        val minTopY = (screenHeight * 0.38f).toInt()
+        val maxBottomY = (screenHeight * 0.88f).toInt()
+        val exactKeywords = listOf(
+            "Guest",
+            "Guest Account",
+            "Play as Guest",
+            "Guest Login",
+            "Quick Login",
+            "Visitor",
+            "Try Now"
+        )
+        val blockedWords = listOf(
+            "Sign In / Sign Up",
+            "WIN379",
+            "Cashback",
+            "Deposit",
+            "Bonus",
+            "Phone Number"
+        )
+
+        var bestNode: NodeSnapshot? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (node in nodes) {
+            if (node.isEditable) continue
+            val cy = node.bounds.centerY()
+            if (cy < minTopY || cy > maxBottomY) continue
+            if (node.bounds.height() > screenHeight * 0.22f) continue
+
+            val label = node.combinedLabel
+            val viewId = node.viewId
+            if (label.isBlank() && viewId.isBlank()) continue
+            if (blockedWords.any { label.contains(it, ignoreCase = true) }) continue
+
+            var score = 0
+            when {
+                exactKeywords.any { label.equals(it, ignoreCase = true) } -> score = 120
+                label.startsWith("Guest", ignoreCase = true) -> score = 95
+                label.contains("Guest", ignoreCase = true) -> score = 75
+                viewId.contains("guest", ignoreCase = true) ||
+                    viewId.contains("visitor", ignoreCase = true) -> score = 70
+            }
+
+            if (score > 0) {
+                if (node.isClickable) score += 20
+                if (node.isEnabled) score += 10
+                if (node.className.contains("Button", ignoreCase = true) ||
+                    node.className.contains("TextView", ignoreCase = true)
+                ) {
+                    score += 10
+                }
+                if (abs(node.bounds.centerX() - screenWidth / 2) < screenWidth * 0.35f) {
+                    score += 10
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestNode = node
+                }
+            }
+        }
+        return bestNode
+    }
+
+    fun isOnGuestLoginScreen(
+        nodes: List<NodeSnapshot>,
+        screenWidth: Int = 1080,
+        screenHeight: Int = 2400
+    ): Boolean {
+        val hasGuestBtn = findGuestButtonNode(nodes, screenWidth, screenHeight) != null
+        val hasLoginPromptCues = screenContainsAnyKeyword(
+            nodes,
+            listOf("Phone Number", "+91", "—Or—", "Verification Code", "OTP")
+        ) != null
+        if (hasGuestBtn && hasLoginPromptCues) return true
+
+        val hasNextButtonAndPhone = screenContainsAnyKeyword(nodes, listOf("Phone Number", "+91")) != null &&
+            screenContainsAnyKeyword(nodes, listOf("Next", "Guest", "—Or—")) != null
+        if (hasNextButtonAndPhone) return true
+
+        return hasGuestBtn && screenContainsAnyKeyword(
+            nodes,
+            listOf("All Game", "Earn Money", "Get ₹200", "First Deposit", "100% Cashback")
+        ) == null
+    }
+
     fun screenContainsAnyKeyword(nodes: List<NodeSnapshot>, keywords: List<String>): String? {
         val cleaned = keywords.map { it.trim() }.filter { it.isNotEmpty() }
         for (node in nodes) {
@@ -506,10 +599,11 @@ object AccessibilityNodeHelper {
         screenWidth: Int = 1080,
         screenHeight: Int = 2400
     ): Boolean {
-        // Never mistake Clone Master dashboard/picker or target app screens for a full-screen ad
+        // Never mistake Clone Master dashboard/picker, target app, or guest login screens for an ad
         if (isOnCloneMasterDashboard(nodes, screenWidth, screenHeight)) return false
         if (isOnCloneMasterAppPicker(nodes, screenHeight)) return false
         if (isOnTargetAppHomeScreen(nodes)) return false
+        if (isOnGuestLoginScreen(nodes, screenWidth, screenHeight)) return false
 
         val lowerPkg = activePackage.lowercase()
         if (lowerPkg.contains("ads") ||
@@ -648,6 +742,7 @@ object AccessibilityNodeHelper {
             val gestureOk = performTapAt(service, cx, cy)
             if (gestureOk) return true
             if (node.rawNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                tapVisualListener?.invoke(cx, cy)
                 return true
             }
         }
@@ -658,7 +753,7 @@ object AccessibilityNodeHelper {
         val safeX = x.coerceAtLeast(1f)
         val safeY = y.coerceAtLeast(1f)
         val path = Path().apply { moveTo(safeX, safeY) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 25L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 55L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
         return suspendCancellableCoroutine { cont ->
@@ -675,7 +770,9 @@ object AccessibilityNodeHelper {
                 },
                 null
             )
-            if (!dispatched && cont.isActive) {
+            if (dispatched) {
+                tapVisualListener?.invoke(safeX, safeY)
+            } else if (cont.isActive) {
                 cont.resume(false)
             }
         }

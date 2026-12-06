@@ -44,7 +44,8 @@ data class AutomationSettings(
     val adSkipTopRightY: Float = 0.065f,
     val adSkipTopLeftX: Float = 0.08f,
     val adSkipTopLeftY: Float = 0.065f,
-    val showFloatingController: Boolean = true
+    val showFloatingController: Boolean = true,
+    val showTapIndicator: Boolean = true
 )
 
 data class AppLaunchCandidate(

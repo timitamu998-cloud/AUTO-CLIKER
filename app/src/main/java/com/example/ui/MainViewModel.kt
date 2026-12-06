@@ -249,6 +249,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleTapIndicator(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateSettings { it.copy(showTapIndicator = enabled) }
+        }
+    }
+
     fun updateAdWaitSeconds(seconds: Int) {
         viewModelScope.launch {
             settingsRepo.updateSettings { it.copy(minAdWaitSeconds = seconds.coerceIn(3, 45)) }
@@ -257,7 +263,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateStepDelayMs(delayMs: Long) {
         viewModelScope.launch {
-            settingsRepo.updateSettings { it.copy(stepDelayMs = delayMs.coerceIn(120L, 2500L)) }
+            settingsRepo.updateSettings { it.copy(stepDelayMs = delayMs.coerceIn(80L, 2500L)) }
         }
     }
 

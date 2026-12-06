@@ -229,6 +229,7 @@ fun TapFlowApp(viewModel: MainViewModel) {
                             onToggleAutoRefreshBalance = viewModel::toggleAutoRefreshBalance,
                             onToggleAutoExitAfterClaim = viewModel::toggleAutoExitAfterClaim,
                             onToggleFloatingController = viewModel::toggleFloatingController,
+                            onToggleTapIndicator = viewModel::toggleTapIndicator,
                             onAdWaitSecondsChange = viewModel::updateAdWaitSeconds,
                             onMaxAdSkipClicksChange = viewModel::updateMaxAdSkipClicks,
                             onStepDelayChange = viewModel::updateStepDelayMs,

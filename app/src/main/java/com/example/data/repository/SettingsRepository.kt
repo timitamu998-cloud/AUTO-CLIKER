@@ -65,6 +65,7 @@ class SettingsRepository(private val context: Context) {
         val AD_SKIP_LEFT_X = floatPreferencesKey("ad_skip_left_x")
         val AD_SKIP_LEFT_Y = floatPreferencesKey("ad_skip_left_y")
         val SHOW_FLOATING_CONTROLLER = booleanPreferencesKey("show_floating_controller")
+        val SHOW_TAP_INDICATOR = booleanPreferencesKey("show_tap_indicator")
     }
 
     val settingsFlow: Flow<AutomationSettings> = context.tapFlowDataStore.data.map { prefs ->
@@ -113,7 +114,8 @@ class SettingsRepository(private val context: Context) {
             adSkipTopRightY = prefs[Keys.AD_SKIP_RIGHT_Y] ?: 0.065f,
             adSkipTopLeftX = prefs[Keys.AD_SKIP_LEFT_X] ?: 0.08f,
             adSkipTopLeftY = prefs[Keys.AD_SKIP_LEFT_Y] ?: 0.065f,
-            showFloatingController = prefs[Keys.SHOW_FLOATING_CONTROLLER] ?: true
+            showFloatingController = prefs[Keys.SHOW_FLOATING_CONTROLLER] ?: true,
+            showTapIndicator = prefs[Keys.SHOW_TAP_INDICATOR] ?: true
         )
     }
 
@@ -167,6 +169,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AD_SKIP_LEFT_X] = updated.adSkipTopLeftX
             prefs[Keys.AD_SKIP_LEFT_Y] = updated.adSkipTopLeftY
             prefs[Keys.SHOW_FLOATING_CONTROLLER] = updated.showFloatingController
+            prefs[Keys.SHOW_TAP_INDICATOR] = updated.showTapIndicator
         }
     }
 

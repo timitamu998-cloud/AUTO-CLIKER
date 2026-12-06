@@ -71,9 +71,18 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         ServiceStateBridge.commandListener = this
         ServiceStateBridge.setServiceConnected(true)
 
+        AccessibilityNodeHelper.tapVisualListener = { x, y ->
+            if (latestSettings.showTapIndicator) {
+                overlayManager.showTapMarker(x, y)
+            }
+        }
+
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 latestSettings = settings
+                if (!settings.showTapIndicator) {
+                    overlayManager.clearTapMarkers()
+                }
                 if (settings.showFloatingController) {
                     overlayManager.showController(ServiceStateBridge.runtimeState.value)
                 } else {
@@ -101,8 +110,10 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
 
     override fun onDestroy() {
         super.onDestroy()
+        AccessibilityNodeHelper.tapVisualListener = null
         ServiceStateBridge.commandListener = null
         ServiceStateBridge.setServiceConnected(false)
+        overlayManager.clearTapMarkers()
         overlayManager.hideController()
         overlayManager.hideCalibrationOverlay()
         serviceScope.cancel()
@@ -627,6 +638,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
         var preClaimBalanceText = ""
         var preClaimBalanceNum: Double? = null
         var guestSignedUp = false
+        var guestTapAttempts = 0
         var claimedAttempted = false
         var popupDismissRetries = 0
         var emptyCycles = 0
@@ -651,6 +663,7 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     nodes.isNotEmpty() &&
                     !AccessibilityNodeHelper.isOnCloneMasterDashboard(nodes, w, h) &&
                     !AccessibilityNodeHelper.isOnTargetAppHomeScreen(nodes) &&
+                    !AccessibilityNodeHelper.isOnGuestLoginScreen(nodes, w, h) &&
                     nodes.size <= 8
 
                 if (isAd || isUnknownFullScreenAfterLaunch) {
@@ -687,8 +700,26 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 }
             }
 
-            // Step 7-8: Guest Sign-Up (Sign In / Sign Up -> Guest)
+            // Step 7-8: Guest Sign-Up (either already on Guest login dialog, or tap Sign In / Sign Up -> Guest)
             if (settings.guestSignUpEnabled && !guestSignedUp) {
+                val directGuestNode = AccessibilityNodeHelper.findGuestButtonNode(nodes, w, h)
+                if (directGuestNode != null || AccessibilityNodeHelper.isOnGuestLoginScreen(nodes, w, h)) {
+                    val confirmed = attemptGuestLoginTap(
+                        cloneIndex = cloneIndex,
+                        guestNode = directGuestNode,
+                        screenW = w,
+                        screenH = h,
+                        settings = settings,
+                        attemptIndex = guestTapAttempts,
+                        paceMs = paceMs
+                    )
+                    guestTapAttempts++
+                    if (confirmed || guestTapAttempts >= 3) {
+                        guestSignedUp = true
+                    }
+                    continue
+                }
+
                 val signInNode = AccessibilityNodeHelper.findBestMatchingNode(
                     nodes = nodes,
                     keywords = listOf("Sign In / Sign Up", "Sign Up", "Register", "Sign In"),
@@ -708,32 +739,31 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                     )
 
                     var guestNode: NodeSnapshot? = null
-                    for (tick in 0..14) {
+                    var sawGuestScreen = false
+                    for (tick in 0..23) {
                         waitRespectingPause(100L)
                         var authNodes = AccessibilityNodeHelper.collectScreenNodes(this)
                         if (skipInterstitialAdIfPresent(settings, authNodes)) {
                             authNodes = AccessibilityNodeHelper.collectScreenNodes(this)
                         }
-                        guestNode = AccessibilityNodeHelper.findBestMatchingNode(
-                            nodes = authNodes,
-                            keywords = listOf("Guest", "Guest Account", "Play as Guest", "Quick Login", "Visitor", "Try Now"),
-                            clickablePreferred = true
-                        )
-                        if (guestNode != null) break
+                        guestNode = AccessibilityNodeHelper.findGuestButtonNode(authNodes, w, h)
+                        sawGuestScreen = AccessibilityNodeHelper.isOnGuestLoginScreen(authNodes, w, h)
+                        if (guestNode != null || (sawGuestScreen && tick >= 4)) break
                     }
 
-                    AccessibilityNodeHelper.tapNodeOrPoint(
-                        service = this,
-                        node = guestNode,
-                        fallbackX = w * settings.guestOptionX,
-                        fallbackY = h * settings.guestOptionY
+                    val confirmed = attemptGuestLoginTap(
+                        cloneIndex = cloneIndex,
+                        guestNode = guestNode,
+                        screenW = w,
+                        screenH = h,
+                        settings = settings,
+                        attemptIndex = guestTapAttempts,
+                        paceMs = paceMs
                     )
-                    guestSignedUp = true
-                    ServiceStateBridge.appendLog(
-                        EnginePhase.GUEST_SIGNUP,
-                        "Clone #$cloneIndex: Guest Sign-Up tapped"
-                    )
-                    waitRespectingPause(paceMs + 100L)
+                    guestTapAttempts++
+                    if (confirmed || guestTapAttempts >= 3) {
+                        guestSignedUp = true
+                    }
                     continue
                 }
             }
@@ -801,6 +831,71 @@ class TapFlowAccessibilityService : AccessibilityService(), ServiceStateBridge.S
                 exitClonedAppCleanly(settings, w, h)
             }
         }
+    }
+
+    private suspend fun attemptGuestLoginTap(
+        cloneIndex: Int,
+        guestNode: NodeSnapshot?,
+        screenW: Int,
+        screenH: Int,
+        settings: AutomationSettings,
+        attemptIndex: Int,
+        paceMs: Long
+    ): Boolean {
+        val fallbackX = when (attemptIndex) {
+            0 -> screenW * settings.guestOptionX
+            else -> screenW * 0.50f
+        }
+        val fallbackY = when (attemptIndex) {
+            0 -> screenH * settings.guestOptionY
+            1 -> screenH * 0.645f
+            else -> screenH * 0.665f
+        }
+
+        ServiceStateBridge.appendLog(
+            EnginePhase.GUEST_SIGNUP,
+            "Clone #$cloneIndex: Tapping Guest button (attempt ${attemptIndex + 1})"
+        )
+
+        if (guestNode != null) {
+            AccessibilityNodeHelper.tapNodeOrPoint(
+                service = this,
+                node = guestNode,
+                fallbackX = fallbackX,
+                fallbackY = fallbackY
+            )
+        } else {
+            AccessibilityNodeHelper.performTapAt(this, fallbackX, fallbackY)
+        }
+
+        waitRespectingPause(maxOf(paceMs, 380L))
+        var afterNodes = AccessibilityNodeHelper.collectScreenNodes(this)
+        if (skipInterstitialAdIfPresent(settings, afterNodes)) {
+            afterNodes = AccessibilityNodeHelper.collectScreenNodes(this)
+        }
+
+        val stillOnGuestDialog = AccessibilityNodeHelper.isOnGuestLoginScreen(afterNodes, screenW, screenH) ||
+            AccessibilityNodeHelper.findGuestButtonNode(afterNodes, screenW, screenH) != null
+        val signInBannerStillPresent = guestNode == null && AccessibilityNodeHelper.findBestMatchingNode(
+            nodes = afterNodes,
+            keywords = listOf("Sign In / Sign Up"),
+            clickablePreferred = true,
+            minTopY = (screenH * 0.12f).toInt()
+        ) != null
+
+        if (!stillOnGuestDialog && !signInBannerStillPresent) {
+            ServiceStateBridge.appendLog(
+                EnginePhase.GUEST_SIGNUP,
+                "Clone #$cloneIndex: Guest Sign-Up confirmed"
+            )
+            return true
+        }
+
+        ServiceStateBridge.appendLog(
+            EnginePhase.GUEST_SIGNUP,
+            "Clone #$cloneIndex: Guest login still pending, retrying..."
+        )
+        return false
     }
 
     /**

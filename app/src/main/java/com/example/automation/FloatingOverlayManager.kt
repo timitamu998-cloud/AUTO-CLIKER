@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -28,6 +30,8 @@ class FloatingOverlayManager(
     private val onCalibrationCancelled: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeTapMarkers = mutableListOf<View>()
     private var controllerView: View? = null
     private var controllerParams: WindowManager.LayoutParams? = null
     private var calibrationView: View? = null
@@ -293,6 +297,109 @@ class FloatingOverlayManager(
             }
         }
         calibrationView = null
+    }
+
+    fun showTapMarker(screenX: Float, screenY: Float) {
+        val action = Runnable {
+            val sizePx = dp(48)
+            val dotSizePx = dp(12)
+
+            val markerContainer = FrameLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+                scaleX = 0.7f
+                scaleY = 0.7f
+                alpha = 1f
+            }
+
+            val outerRing = View(context).apply {
+                layoutParams = FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#3300E5FF"))
+                    setStroke(dp(3), Color.parseColor("#00E5FF"))
+                }
+            }
+
+            val centerDot = View(context).apply {
+                layoutParams = FrameLayout.LayoutParams(dotSizePx, dotSizePx, Gravity.CENTER)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#FFEB3B"))
+                    setStroke(dp(2), Color.parseColor("#0B0F17"))
+                }
+            }
+
+            markerContainer.addView(outerRing)
+            markerContainer.addView(centerDot)
+
+            val params = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (screenX - sizePx / 2f).toInt()
+                y = (screenY - sizePx / 2f).toInt()
+            }
+
+            try {
+                while (activeTapMarkers.size >= 6) {
+                    val oldest = activeTapMarkers.removeAt(0)
+                    try {
+                        oldest.animate().cancel()
+                        windowManager.removeView(oldest)
+                    } catch (_: Exception) {
+                    }
+                }
+                windowManager.addView(markerContainer, params)
+                activeTapMarkers.add(markerContainer)
+                markerContainer.animate()
+                    .scaleX(1.35f)
+                    .scaleY(1.35f)
+                    .alpha(0f)
+                    .setDuration(460L)
+                    .withEndAction {
+                        activeTapMarkers.remove(markerContainer)
+                        try {
+                            windowManager.removeView(markerContainer)
+                        } catch (_: Exception) {
+                        }
+                    }
+                    .start()
+            } catch (_: Exception) {
+            }
+        }
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            mainHandler.post(action)
+        }
+    }
+
+    fun clearTapMarkers() {
+        val action = Runnable {
+            val copy = activeTapMarkers.toList()
+            activeTapMarkers.clear()
+            copy.forEach { view ->
+                try {
+                    view.animate().cancel()
+                    windowManager.removeView(view)
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            mainHandler.post(action)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")

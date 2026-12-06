@@ -282,4 +282,33 @@ class ExampleUnitTest {
         assertNotNull(ok)
         assertEquals("OK", ok?.text)
     }
+
+    @Test
+    fun findGuestButtonNode_andIsOnGuestLoginScreen_handlePage7AndDoNotTriggerAdDetection() {
+        val guestDialogNodes = listOf(
+            fakeNode(text = "+91", bounds = ScreenBounds(120, 740, 220, 810), clickable = false),
+            fakeNode(text = "Phone Number", bounds = ScreenBounds(240, 740, 780, 810), editable = true),
+            fakeNode(text = "Next", bounds = ScreenBounds(120, 1020, 960, 1140), clickable = true),
+            fakeNode(text = "—Or—", bounds = ScreenBounds(440, 1240, 640, 1300), clickable = false),
+            fakeNode(text = "Guest", bounds = ScreenBounds(120, 1480, 960, 1610), clickable = false)
+        )
+
+        val guestBtn = AccessibilityNodeHelper.findGuestButtonNode(guestDialogNodes, 1080, 2400)
+        assertNotNull(guestBtn)
+        assertEquals("Guest", guestBtn?.text)
+        assertEquals(1545, guestBtn?.bounds?.centerY())
+        assertTrue(AccessibilityNodeHelper.isOnGuestLoginScreen(guestDialogNodes, 1080, 2400))
+        assertFalse(AccessibilityNodeHelper.detectAdScreen(guestDialogNodes, "com.win379.app", 1080, 2400))
+
+        // Home screen before Sign In / Sign Up must NOT be confused for Guest login screen
+        val homeNodes = listOf(
+            fakeNode(text = "WIN379.COM", bounds = ScreenBounds(40, 80, 320, 140)),
+            fakeNode(text = "Sign In / Sign Up", bounds = ScreenBounds(120, 740, 960, 830)),
+            fakeNode(text = "All Game", bounds = ScreenBounds(120, 1100, 320, 1160)),
+            fakeNode(text = "Get ₹200", bounds = ScreenBounds(400, 2200, 650, 2300)),
+            fakeNode(text = "Earn Money", bounds = ScreenBounds(680, 2200, 900, 2300))
+        )
+        assertFalse(AccessibilityNodeHelper.isOnGuestLoginScreen(homeNodes, 1080, 2400))
+        assertNull(AccessibilityNodeHelper.findGuestButtonNode(homeNodes, 1080, 2400))
+    }
 }

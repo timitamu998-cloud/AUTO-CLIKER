@@ -87,6 +87,7 @@ fun SetupScreen(
     onToggleAutoRefreshBalance: (Boolean) -> Unit,
     onToggleAutoExitAfterClaim: (Boolean) -> Unit,
     onToggleFloatingController: (Boolean) -> Unit,
+    onToggleTapIndicator: (Boolean) -> Unit,
     onAdWaitSecondsChange: (Int) -> Unit,
     onMaxAdSkipClicksChange: (Int) -> Unit,
     onStepDelayChange: (Long) -> Unit,
@@ -532,6 +533,14 @@ fun SetupScreen(
                         checked = settings.showFloatingController,
                         onCheckedChange = onToggleFloatingController,
                         testTag = "toggle_floating_controller"
+                    )
+
+                    SettingToggleRow(
+                        title = "Show Tap Location Marker",
+                        subtitle = "Displays a glowing mark on screen wherever TapFlow clicks",
+                        checked = settings.showTapIndicator,
+                        onCheckedChange = onToggleTapIndicator,
+                        testTag = "toggle_tap_indicator"
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
