@@ -154,44 +154,108 @@ class AutomationRepository(
         fun defaultManualSteps(targetAppName: String = "WIN379"): List<ManualStepEntity> = listOf(
             ManualStepEntity(
                 stepOrder = 1,
-                title = "Tap + Button (Create Clone)",
+                title = "Tap + Button (Page 2)",
                 actionType = ManualStepType.TAP,
                 xNorm = 0.833f,
                 yNorm = 0.870f,
-                delayBeforeMs = 400L
-            ),
-            ManualStepEntity(
-                stepOrder = 2,
-                title = "Tap Search Icon",
-                actionType = ManualStepType.TAP,
-                xNorm = 0.820f,
-                yNorm = 0.080f,
                 delayBeforeMs = 450L
             ),
             ManualStepEntity(
+                stepOrder = 2,
+                title = "Tap Search Icon (Page 3)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.820f,
+                yNorm = 0.078f,
+                delayBeforeMs = 550L
+            ),
+            ManualStepEntity(
                 stepOrder = 3,
-                title = "Paste App Name to Clone",
+                title = "Paste App Name (Page 3)",
                 actionType = ManualStepType.TAP_AND_TEXT,
                 xNorm = 0.450f,
-                yNorm = 0.080f,
+                yNorm = 0.078f,
                 inputText = targetAppName,
-                delayBeforeMs = 350L
+                delayBeforeMs = 400L
             ),
             ManualStepEntity(
                 stepOrder = 4,
-                title = "Tap App Row to Clone",
+                title = "Tap App Row to Clone (Page 4)",
                 actionType = ManualStepType.TAP,
                 xNorm = 0.350f,
-                yNorm = 0.280f,
-                delayBeforeMs = 900L
+                yNorm = 0.265f,
+                delayBeforeMs = 1100L
             ),
             ManualStepEntity(
                 stepOrder = 5,
-                title = "Open Last Created Clone",
+                title = "Open Last Created Clone (Page 5)",
                 actionType = ManualStepType.OPEN_LAST_CLONE,
-                xNorm = 0.320f,
-                yNorm = 0.820f,
+                xNorm = 0.280f,
+                yNorm = 0.825f,
+                delayBeforeMs = 1000L
+            ),
+            ManualStepEntity(
+                stepOrder = 6,
+                title = "Tap Sign In / Sign Up (Page 6)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.500f,
+                yNorm = 0.328f,
+                delayBeforeMs = 1400L
+            ),
+            ManualStepEntity(
+                stepOrder = 7,
+                title = "Tap Guest Account (Page 7)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.500f,
+                yNorm = 0.645f,
                 delayBeforeMs = 900L
+            ),
+            ManualStepEntity(
+                stepOrder = 8,
+                title = "Close 100% Cashback X (Page 8)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.900f,
+                yNorm = 0.125f,
+                delayBeforeMs = 900L
+            ),
+            ManualStepEntity(
+                stepOrder = 9,
+                title = "Tap 7 Day Gifts Claim (Page 9)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.500f,
+                yNorm = 0.755f,
+                delayBeforeMs = 800L
+            ),
+            ManualStepEntity(
+                stepOrder = 10,
+                title = "Tap OK on Congratulations (Page 10)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.500f,
+                yNorm = 0.678f,
+                delayBeforeMs = 900L
+            ),
+            ManualStepEntity(
+                stepOrder = 11,
+                title = "Tap Balance Refresh (Page 11)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.395f,
+                yNorm = 0.348f,
+                delayBeforeMs = 700L
+            ),
+            ManualStepEntity(
+                stepOrder = 12,
+                title = "Press Back to Exit (Page 12)",
+                actionType = ManualStepType.BACK,
+                xNorm = 0.500f,
+                yNorm = 0.960f,
+                delayBeforeMs = 600L
+            ),
+            ManualStepEntity(
+                stepOrder = 13,
+                title = "Tap Exit App OK (Page 13)",
+                actionType = ManualStepType.TAP,
+                xNorm = 0.625f,
+                yNorm = 0.562f,
+                delayBeforeMs = 700L
             )
         )
     }

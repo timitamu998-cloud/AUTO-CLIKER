@@ -130,7 +130,7 @@ fun ManualStepsScreen(
                         ) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Defaults")
+                            Text("PDF Steps")
                         }
                     }
                 }

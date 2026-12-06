@@ -3,6 +3,8 @@ package com.example
 import com.example.automation.AccessibilityNodeHelper
 import com.example.automation.NodeSnapshot
 import com.example.automation.ScreenBounds
+import com.example.data.local.ManualStepType
+import com.example.data.repository.AutomationRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -340,5 +342,35 @@ class ExampleUnitTest {
 
         val phoneBox = AccessibilityNodeHelper.findEditableNodeNearPoint(nodes, 500f, 780f)
         assertEquals("Phone Number", phoneBox?.text)
+    }
+
+    @Test
+    fun defaultManualSteps_includesAllThirteenPdfWorkflowSteps() {
+        val steps = AutomationRepository.defaultManualSteps("WIN379")
+        assertEquals(13, steps.size)
+        assertEquals((1..13).toList(), steps.map { it.stepOrder })
+
+        // Verify key step types & text input from the 15-page PDF workflow
+        assertEquals(ManualStepType.TAP, steps[0].actionType)
+        assertEquals(ManualStepType.TAP, steps[1].actionType)
+        assertEquals(ManualStepType.TAP_AND_TEXT, steps[2].actionType)
+        assertEquals("WIN379", steps[2].inputText)
+        assertEquals(ManualStepType.TAP, steps[3].actionType)
+        assertEquals(ManualStepType.OPEN_LAST_CLONE, steps[4].actionType)
+        assertEquals(ManualStepType.TAP, steps[5].actionType) // Sign In / Sign Up
+        assertEquals(ManualStepType.TAP, steps[6].actionType) // Guest
+        assertEquals(0.500f, steps[6].xNorm, 0.001f)
+        assertEquals(0.645f, steps[6].yNorm, 0.001f)
+        assertEquals(0.900f, steps[7].xNorm, 0.001f) // Cashback X
+        assertEquals(0.125f, steps[7].yNorm, 0.001f)
+        assertEquals(0.500f, steps[8].xNorm, 0.001f) // 7 Day Gifts Claim
+        assertEquals(0.755f, steps[8].yNorm, 0.001f)
+        assertEquals(0.500f, steps[9].xNorm, 0.001f) // Congratulations OK
+        assertEquals(0.678f, steps[9].yNorm, 0.001f)
+        assertEquals(0.395f, steps[10].xNorm, 0.001f) // Balance Refresh
+        assertEquals(0.348f, steps[10].yNorm, 0.001f)
+        assertEquals(ManualStepType.BACK, steps[11].actionType) // Press Back
+        assertEquals(0.625f, steps[12].xNorm, 0.001f) // Exit App OK
+        assertEquals(0.562f, steps[12].yNorm, 0.001f)
     }
 }
